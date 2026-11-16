@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crudServer } from '@cocreate/crud/server';
 import { check, request } from '../src/index.js';
-import keys from '../../../CoCreate-app/src/apps/api-keys/config/data.json' with { type: 'json' };
+import keys from '../../../app/src/apps/api-keys/config/data.json' with { type: 'json' };
 
 test('a managed credential is restricted to its assigned tenant', async t => {
     t.mock.method(crudServer, 'send', async () => ({ object: [{ key: 'managed-scope-key', managedOrganization: 'tenant',
