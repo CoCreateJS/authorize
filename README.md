@@ -238,3 +238,10 @@ roles from every default and the supplied key are deduplicated before lookup.
 Explicit values continue to override normally, including `admin: false`. Omit
 `admin` from defaults unless the override is intended; non-admin access does not
 require an explicit false value.
+
+A user key record may also contain `api_key_hash`, the SHA-256 digest of a
+separate programmatic API credential. Authorization hashes the presented API
+key and resolves it to that same user key record, so its existing roles and
+admin status apply. Store only the digest and rotate by replacing it; key
+record updates clear the tenant authorization cache so revoked credentials
+stop working promptly.

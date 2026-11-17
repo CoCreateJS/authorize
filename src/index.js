@@ -18,6 +18,7 @@
 import { getValueFromObject, dotNotationToObject } from "@cocreate/utils";
 import { crudClient } from "@cocreate/crud/client";
 import { crudServer } from "@cocreate/crud/server";
+import { createHash } from "node:crypto";
 
 const organizations = {};
 
@@ -80,21 +81,8 @@ async function updateAuthorization(data) {
     const { array, object, organization_id } = data;
 
     if (array === "keys" && Array.isArray(object) && object.length > 0) {
-        const authorization = object[0];
-
-        if (
-            authorization &&
-            authorization.key &&
-            organizations[organization_id] &&
-            organizations[organization_id][authorization.key]
-        ) {
-            // Fetch latest authorization and refresh cache
-            const newAuthorization = await readAuthorization(
-                authorization.key,
-                data
-            );
-            organizations[organization_id][authorization.key] = newAuthorization;
-        }
+        // Clear the tenant cache so user API key rotation takes effect immediately.
+        delete organizations[organization_id];
     }
 }
 
@@ -110,16 +98,7 @@ async function deleteAuthorization(data) {
     const { array, object, organization_id } = data;
 
     if (array === "keys" && Array.isArray(object) && object.length > 0) {
-        const authorization = object[0];
-
-        if (
-            authorization &&
-            authorization.key &&
-            organizations[organization_id] &&
-            organizations[organization_id][authorization.key]
-        ) {
-            delete organizations[organization_id][authorization.key];
-        }
+        delete organizations[organization_id];
     }
 }
 
@@ -170,6 +149,7 @@ async function readAuthorization(key, data) {
     try {
         const { organization_id, host } = data;
         if (!organization_id) return { error: "An organization_id is required" };
+        const apiKeyHash = key ? createHash("sha256").update(key).digest("hex") : null;
 
         const request = {
             method: "object.read",
@@ -179,7 +159,7 @@ async function readAuthorization(key, data) {
             filter: {
                 query: {
                     $or: key
-                        ? [{ default: true }, { default: "true" }, { default: 1 }, { key }]
+                        ? [{ default: true }, { key }, { api_key_hash: apiKeyHash }, { default: "true" }, { default: 1 }]
                         : [{ default: true }, { default: "true" }, { default: 1 }]
                 }
             }
@@ -190,7 +170,10 @@ async function readAuthorization(key, data) {
         if (authRes && Array.isArray(authRes.object) && authRes.object.length) {
             const objs = authRes.object;
             const defaultDocs = objs.filter((o) => o && parseBoolean(o.default) === true);
-            const keyDoc = key ? objs.find((o) => o && o.key === key) : undefined;
+            const keyDoc = key
+                ? objs.find((o) => o && o.key === key) ||
+                    objs.find((o) => o && o.api_key_hash === apiKeyHash)
+                : undefined;
 
             // Preserve the existing override order: configured defaults overlay
             // the supplied key. Every matching default participates in the merge.
