@@ -65,7 +65,7 @@ server.authorize = authorize.init(server);
 
 const requestPayload = {
   organization_id: "64b9a32e18f21bc56789abcd",
-  method: "object.read.profile",
+  authorize: "db.object.read.profile",
   host: "app.cocreate.js",
   apikey: "cc-sk-live-90210xfdsa...",
   // Targets to evaluate/sanitize
@@ -93,15 +93,30 @@ if (evaluationResult === false) {
 1. **Context Interception & Fallback:** The execution pipeline enters through `check()`. The framework initializes checking structures against the explicit `user_id` context. If the resolution returns `false` or errors out, it intercepts request metrics and retries using `data.apikey`.
 2. **Read keys from DB:** After `authorize.init(server)`, each check reads the matching key and defaults for the organization from `server.db`.
 3. **Role Expansion & Deep Merging:** The engine reads the fetched rules, maps associated arrays via `dotNotationToObject`, gathers any assigned structural roles (`roles`), and issues secondary pipelines to retrieve each role profile. It then executes deep-merging loops to fold role rules into a single authorization blueprint.
-4. **Hierarchical Action Mapping:** When validating actions via `checkMethod()`, the system checks `methods` (or legacy `actions`) and performs full string match scans. If missing, it systematically splits the action parameter across period boundaries (e.g., `stripe.customers.subscriptions.delete` → `stripe.customers.subscriptions` → `stripe.customers` → `stripe` → `*`), climbing up the matrix to find an applicable rule block.
+4. **Hierarchical Authorization Mapping:** Each key's `authorize` object defines its allowed operation paths and rules. `checkAuthorize()` matches the request operation against that object, walking up dot-notation paths (e.g., `stripe.customers.subscriptions.delete` → `stripe.customers.subscriptions` → `stripe.customers` → `stripe` → `*`) when no exact rule exists.
 5. **Dynamic Filter Injection:** If rule evaluations match parameter queries, `applyFilter()` isolates operators like `$eq` or `$ne`. It automatically maps contextual criteria (such as shifting `$user_id` into the user's active session ID) and transforms the target query structure directly while backing up `data.filter.original`.
 6. **Payload Cleansing & Automatic Filter Restoration:** Fields pass through `parsePermissions()` to filter out restricted parameters via `sanitizeData()`. On pass 2 (outbound sanitization), `check()` automatically restores the original query filter before dispatch.
+
+Key and role records define permission rules only through `authorize`:
+
+```json
+{
+  "key": "user-or-api-key",
+  "authorize": {
+    "db.object.read": true
+  }
+}
+```
+
+`methods` and `actions` are not read by the authorization engine.
+
+The request operation path is read from `authorize` first, then from `method` as a temporary compatibility fallback. If both fields are present, `authorize` takes precedence.
 
 ---
 
 ## Third-Party & REST API Permissions
 
-When configuring permissions for external APIs (e.g., Stripe, SendGrid), endpoints are converted into dot-notation method strings using the pattern:
+When configuring permissions for external APIs (e.g., Stripe, SendGrid), endpoints are converted into dot-notation operation paths using the pattern:
 
 `Namespace -> Path -> Verb`
 
@@ -110,7 +125,7 @@ When configuring permissions for external APIs (e.g., Stripe, SendGrid), endpoin
 
 ```javascript
 export const stripePermissions = {
-  "methods": {
+  "authorize": {
     "stripe": {
       // Endpoint-level grant: automatically allows GET, POST, and DELETE on payment_intents
       "payment_intents": true,
@@ -152,7 +167,8 @@ The framework expects standard transaction blocks containing routing properties 
 | Field Element | Type | Role |
 | --- | --- | --- |
 | `organization_id` | `String` | **Required.** Anchors the request context to isolated tenant databases. |
-| `method` | `String` | **Required.** The namespace path of the active request (e.g., `"object.write.users"` or `"stripe.customers.subscriptions.delete"`). |
+| `authorize` | `String` | Preferred. The namespace path of the active request (e.g., `"db.object.read"` or `"stripe.customers.subscriptions.delete"`). |
+| `method` | `String` | Temporary fallback when `authorize` is absent. Uses the same operation path format. |
 | `host` | `String` | Environmental host context checked against explicit key domain limitations. |
 | `apikey` | `String` | Authentication token utilized as a fallback routing vector if no explicit user context exists. |
 | `object` | `Object|Array` | The primary data payload structural container undergoing field-level sanitization. |
@@ -195,7 +211,7 @@ For broader system configurations and API guides, please visit our [CoCreate Aut
 This software is dual-licensed under the GNU Affero General Public License version 3 (AGPLv3) and a commercial license.
 ## Authorized request helper
 
-`await authorize.request(envelope, user_id?)` calls the service's `check()` method and returns the sanitized execution envelope without its transport `apikey`. It snapshots organization, host, method, API, endpoint and array before checking, then rejects any changes to those targets, including in-place mutations. Denials and malformed authorization results throw an error with `code: 'AUTHORIZATION_DENIED'`; authorization service errors propagate to the caller.
+`await authorize.request(envelope, user_id?)` calls the service's `check()` method and returns the sanitized execution envelope without its transport `apikey`. It snapshots organization, host, authorize path, method, API, endpoint and array before checking, then rejects any changes to those targets, including in-place mutations. Denials and malformed authorization results throw an error with `code: 'AUTHORIZATION_DENIED'`; authorization service errors propagate to the caller.
 
 Modules own their entrances and decide when to call this helper after resolving resource context. Credential verification, HTTP parsing, webhook signature verification and trusted internal execution stay with their respective services. Existing `check()` behavior is unchanged.
 

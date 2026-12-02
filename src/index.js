@@ -75,7 +75,7 @@ async function readAuthorization(key, data) {
         const apiKeyHash = key ? createHash("sha256").update(key).digest("hex") : null;
 
         const request = {
-            method: "object.read",
+            method: "db.object.read",
             host,
             array: "keys",
             organization_id,
@@ -168,7 +168,7 @@ export async function check(data, user_id) {
 }
 
 /**
- * Validates whether a key is authorized to perform the action specified in `data`.
+ * Validates whether a key is authorized to perform the operation specified in `data`.
  *
  * @param {object} params
  * @param {string} params.key - Key used for authorization (user ID or API key).
@@ -179,7 +179,8 @@ export async function check(data, user_id) {
  */
 async function checkAuthorization({ key, data, user_id }) {
     if (!data.organization_id) return { error: "organization_id is required" };
-    if (!data.method) return { error: "method is required" };
+    const authorize = getAuthorizePath(data);
+    if (typeof authorize !== "string" || !authorize) return { error: "authorize is required" };
 
     const authorized = await readAuthorization(key, data);
 
@@ -210,55 +211,58 @@ async function checkAuthorization({ key, data, user_id }) {
         return true;
     }
 
-    // Supports 'methods' as primary, with fallback to legacy 'actions'
-    const methods = authorized.methods || authorized.actions;
-    if (!methods) {
-        return { error: "Authorization does not have any methods or actions defined" };
+    const permissions = authorized.authorize;
+    if (!permissions) {
+        return { error: "Authorization does not define authorize permissions" };
     }
 
-    const status = await checkMethod(data, methods, data.method, user_id);
+    const status = await checkAuthorize(data, permissions, authorize, user_id);
     if (!status) return false;
 
     return { authorized: data };
 }
 
+function getAuthorizePath(data) {
+    return data?.authorize || data?.method;
+}
+
 /**
- * Matches requested method against authorization rules using hierarchical dot notation.
+ * Matches the requested authorize path against permission rules using hierarchical dot notation.
  * Cascades down specific action hierarchies automatically (e.g. stripe.customers.subscriptions.delete
  * -> stripe.customers.subscriptions -> stripe.customers -> stripe -> *).
  *
  * @param {object} data - Request data.
- * @param {object} authorized - Authorization methods tree.
- * @param {string} method - Method string (e.g. "stripe.customers.post" or "object.read").
+ * @param {object} authorized - The key's authorize permissions tree.
+ * @param {string} authorize - Operation path (e.g. "stripe.customers.post" or "db.object.read").
  * @returns {Promise<boolean>}
  * @private
  * @environment server
  */
-async function checkMethod(data, authorized, method, user_id) {
+async function checkAuthorize(data, authorized, authorize, user_id) {
     if (!authorized || typeof authorized !== "object") return false;
 
     // 1. Direct match on exact path (handles both flat dot-notated keys and deep object paths)
-    const directMatch = getValueFromObject(authorized, method) ?? authorized[method];
+    const directMatch = getValueFromObject(authorized, authorize) ?? authorized[authorize];
     if (directMatch !== undefined) {
-        return await checkMethodMatch(data, directMatch, method, user_id);
+        return await checkAuthorizeMatch(data, directMatch, authorize, user_id);
     }
 
     // 2. Cascading match up dot-notation hierarchy (e.g. "stripe.customers.post" -> "stripe.customers" -> "stripe")
-    if (method.includes(".")) {
-        const parts = method.split(".");
+    if (authorize.includes(".")) {
+        const parts = authorize.split(".");
         while (parts.length > 1) {
             parts.pop();
             const parentPath = parts.join(".");
             const parentMatch = getValueFromObject(authorized, parentPath) ?? authorized[parentPath];
             if (parentMatch !== undefined) {
-                return await checkMethodMatch(data, parentMatch, parentPath, user_id);
+                return await checkAuthorizeMatch(data, parentMatch, parentPath, user_id);
             }
         }
     }
 
     // 3. Fallback to global wildcard "*"
     if (authorized["*"] !== undefined) {
-        return await checkMethodMatch(data, authorized["*"], "*", user_id);
+        return await checkAuthorizeMatch(data, authorized["*"], "*", user_id);
     }
 
     return false;
@@ -274,7 +278,7 @@ async function checkMethod(data, authorized, method, user_id) {
  * @private
  * @environment server
  */
-async function checkMethodMatch(data, authorized, match, user_id) {
+async function checkAuthorizeMatch(data, authorized, matchedPath, user_id) {
     // Evaluate explicit boolean/numeric/string booleans first
     const boolVal = parseBoolean(authorized);
     if (boolVal !== undefined) {
@@ -283,28 +287,29 @@ async function checkMethodMatch(data, authorized, match, user_id) {
 
     // String permission rule match
     if (typeof authorized === "string") {
-        return authorized === match;
+        return authorized === matchedPath;
     }
 
     let status = false;
-    const newmatch = data.method.startsWith(match + ".")
-        ? data.method.slice(match.length + 1)
+    const operation = getAuthorizePath(data);
+    const remainingPath = operation.startsWith(matchedPath + ".")
+        ? operation.slice(matchedPath.length + 1)
         : "";
 
     const rawKeys = [];
-    const [namespace, root] = data.method.split(".");
+    const [namespace, root] = operation.split(".");
     const type = namespace === "db" ? root : namespace;
 
     if (Array.isArray(authorized)) {
         for (const rule of authorized) {
-            const ruleStatus = await checkMethodMatch(data, rule, newmatch || match, user_id);
+            const ruleStatus = await checkAuthorizeMatch(data, rule, remainingPath || matchedPath, user_id);
             if (ruleStatus === true) status = true;
         }
     } else if (typeof authorized === "object" && authorized !== null) {
         for (const key of Object.keys(authorized)) {
             if (key.startsWith("$")) {
                 if (["$storage", "$database", "$array", "$index", "$endpoint"].includes(key)) {
-                    const opStatus = await checkMethodOperators(data, key, authorized[key], user_id);
+                    const opStatus = await checkAuthorizeOperators(data, key, authorized[key], user_id);
                     if (typeof opStatus === "boolean") status = opStatus;
                 } else if (key === "$keys") {
                     if (data[type]) {
@@ -330,11 +335,11 @@ async function checkMethodMatch(data, authorized, match, user_id) {
     }
 
     // Check nested fallback matches (* or exact remaining path)
-    if (newmatch && !status && typeof authorized === "object" && authorized !== null) {
-        if (authorized[newmatch] !== undefined) {
-            status = await checkMethodMatch(data, authorized[newmatch], newmatch, user_id);
+    if (remainingPath && !status && typeof authorized === "object" && authorized !== null) {
+        if (authorized[remainingPath] !== undefined) {
+            status = await checkAuthorizeMatch(data, authorized[remainingPath], remainingPath, user_id);
         } else if (authorized["*"] !== undefined) {
-            status = await checkMethodMatch(data, authorized["*"], newmatch, user_id);
+            status = await checkAuthorizeMatch(data, authorized["*"], remainingPath, user_id);
         }
     }
 
@@ -346,7 +351,7 @@ async function checkMethodMatch(data, authorized, match, user_id) {
  * @private
  * @environment server
  */
-async function checkMethodOperators(data, key, authorization, user_id) {
+async function checkAuthorizeOperators(data, key, authorization, user_id) {
     try {
         if (authorization === "$user_id") {
             authorization = user_id;
@@ -622,7 +627,7 @@ function generateDotNotation(data, path, isExclusion = false) {
  * @environment server
  */
 export async function request(data, user_id) {
-    const fields = ['organization_id', 'host', 'managedOrganization', 'method', 'api', 'endpoint', 'array'];
+    const fields = ['organization_id', 'host', 'managedOrganization', 'authorize', 'method', 'api', 'endpoint', 'array'];
     const expected = Object.fromEntries(fields.map(field => [field, data[field]]));
     const permission = await (this?.check || check)(data, user_id);
     const error = permission?.error;

@@ -12,14 +12,14 @@ function fixture(t, organization_id, documents, roles = []) {
     } };
     init({ db });
     t.after(() => init({}));
-    return { db, requests, payload: { method: 'object.read', organization_id, apikey: `test-${organization_id}` } };
+    return { db, requests, payload: { method: 'db.object.read', organization_id, apikey: `test-${organization_id}` } };
 }
 
 test('multiple default records cannot exclude the supplied admin key', async t => {
     const org = 'default-admin-regression';
     const { requests, payload } = fixture(t, org, [
-        { default: true, organization_id: org, 'methods.object.read': false },
-        { default: 'true', organization_id: org, 'methods.object.read': false },
+        { default: true, organization_id: org, 'authorize.object.read': false },
+        { default: 'true', organization_id: org, 'authorize.object.read': false },
         { key: `test-${org}`, organization_id: org, admin: true }
     ]);
     assert.equal(await check(payload), true);
@@ -32,11 +32,11 @@ test('all default permissions and role references are merged with the supplied k
     const compactUuid = '019fd11122227a998ab2aabbccddeeff';
     const hyphenatedUuid = '019fd111-3333-7a99-8ab2-aabbccddeeff';
     const { requests, payload } = fixture(t, org, [
-        { default: true, organization_id: org, 'methods.object.read': true, roles: [compactUuid] },
-        { default: 1, organization_id: org, 'methods.object.update': true, roles: ['role-two', compactUuid] },
-        { key: `test-${org}`, organization_id: org, 'methods.object.delete': true, roles: [hyphenatedUuid] }
+        { default: true, organization_id: org, 'authorize.object.read': true, roles: [compactUuid] },
+        { default: 1, organization_id: org, 'authorize.object.update': true, roles: ['role-two', compactUuid] },
+        { key: `test-${org}`, organization_id: org, 'authorize.object.delete': true, roles: [hyphenatedUuid] }
     ], [{}]);
-    for (const method of ['object.read', 'object.update', 'object.delete']) {
+    for (const method of ['db.object.read', 'db.object.update', 'db.object.delete']) {
         const request = { ...payload, method };
         assert.equal((await check(request)).authorized, request);
     }
@@ -47,11 +47,11 @@ test('all default permissions and role references are merged with the supplied k
 test('requests without a supplied key merge every default', async t => {
     const org = 'anonymous-default-regression';
     const { payload } = fixture(t, org, [
-        { default: true, organization_id: org, 'methods.object.read': true },
-        { default: 'true', organization_id: org, 'methods.object.update': true }
+        { default: true, organization_id: org, 'authorize.object.read': true },
+        { default: 'true', organization_id: org, 'authorize.object.update': true }
     ]);
     delete payload.apikey;
-    for (const method of ['object.read', 'object.update']) {
+    for (const method of ['db.object.read', 'db.object.update']) {
         const request = { ...payload, method };
         assert.equal((await check(request)).authorized, request);
     }
@@ -73,7 +73,7 @@ test('a legacy key scope is accepted only for its organization UUID', async t =>
 test('explicit admin false remains a configured override', async t => {
     const org = 'configured-admin-override';
     const { payload } = fixture(t, org, [
-        { default: true, organization_id: org, admin: false, 'methods.object.read': false },
+        { default: true, organization_id: org, admin: false, 'authorize.object.read': false },
         { key: `test-${org}`, organization_id: org, admin: true }
     ]);
     assert.equal(await check(payload), false);

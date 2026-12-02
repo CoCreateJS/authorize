@@ -11,8 +11,8 @@ function authorizationDocument(key) {
     return {
         key,
         organization_id: 'org',
-        methods: {
-            'object.read': { '$storage': '$user_id' }
+        authorize: {
+            'db.object.read': { '$storage': '$user_id' }
         }
     };
 }
@@ -23,7 +23,7 @@ test('user ID rules use the trusted check argument without data.socket', async t
     }));
 
     const data = {
-        method: 'object.read',
+        method: 'db.object.read',
         organization_id: 'org',
         storage: 'trusted-user',
         user_id: 'message-sender'
@@ -40,8 +40,8 @@ test('nested $user_id filters use the trusted check argument without changing da
         object: [{
             key: 'trusted-filter-user',
             organization_id: 'org',
-            methods: {
-                'object.read': {
+            authorize: {
+                'db.object.read': {
                     '$storage': {
                         users: { 'filter.query.owner_id.$eq': '$user_id' }
                     }
@@ -51,7 +51,7 @@ test('nested $user_id filters use the trusted check argument without changing da
     }));
 
     const data = {
-        method: 'object.read',
+        method: 'db.object.read',
         organization_id: 'org',
         storage: 'users',
         user_id: 'message-sender'
@@ -70,7 +70,7 @@ test('unauthenticated requests cannot use a supplied data user ID for $user_id r
     }));
 
     const result = await check({
-        method: 'object.read',
+        method: 'db.object.read',
         organization_id: 'org',
         apikey: 'api-key',
         storage: 'forged-user',
@@ -84,35 +84,35 @@ test('each authorization check reads the current permissions from DB', async t =
     const reads = [];
     const key = 'fresh-permissions-key';
     const organization_id = 'fresh-permissions-org';
-    const document = { key, organization_id, methods: { 'object.read': true } };
+    const document = { key, organization_id, authorize: { 'db.object.read': true } };
     useDB(t, async request => {
         reads.push(request);
         return { object: [document] };
     });
-    const data = { method: 'object.read', organization_id, apikey: key };
-    assert.equal((await check({ ...data })).authorized.method, 'object.read');
-    document.methods['object.read'] = false;
+    const data = { method: 'db.object.read', organization_id, apikey: key };
+    assert.equal((await check({ ...data })).authorized.method, 'db.object.read');
+    document.authorize['db.object.read'] = false;
     assert.equal(await check({ ...data }), false);
     assert.equal(reads.length, 2);
     for (const request of reads) {
-        assert.equal(request.method, 'object.read');
+        assert.equal(request.method, 'db.object.read');
         assert.equal(request.array, 'keys');
         assert.equal(request.organization_id, organization_id);
         assert.ok(request.filter.query.$or.some(condition => condition.key === key));
     }
 });
 
-test('DB permissions match the prefixed method and sanitize its root records', async t => {
+test('DB authorization path matches and sanitizes its root records', async t => {
     const organization_id = 'db-permissions-org';
     const apikey = 'db-permissions-key';
     useDB(t, async () => ({ object: [{
         key: apikey, organization_id,
-        methods: { db: { object: { read: { $keys: { private: false } } } } }
+        authorize: { db: { object: { read: { $keys: { private: false } } } } }
     }] }));
-    const request = { method: 'db.object.read', organization_id, apikey,
+    const request = { authorize: 'db.object.read', organization_id, apikey,
         object: [{ uuid: 'record', private: 'secret' }] };
     const result = await check(request);
-    assert.equal(result.authorized.method, 'db.object.read');
+    assert.equal(result.authorized.authorize, 'db.object.read');
     assert.deepEqual(result.authorized.object, [{ uuid: 'record' }]);
-    assert.equal(await check({ ...request, method: 'object.read' }), false);
+    assert.equal(await check({ ...request, authorize: undefined, method: 'db.object.read' }), false);
 });

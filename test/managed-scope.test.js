@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { check, init, request } from '../src/index.js';
-import keys from '../../../app/src/apps/api-keys/config/data.json' with { type: 'json' };
 
 function useDB(t, send) {
     init({ db: { execute: send } });
@@ -10,7 +9,7 @@ function useDB(t, send) {
 
 test('a managed credential is restricted to its assigned tenant', async t => {
     useDB(t, async () => ({ object: [{ key: 'managed-scope-key', managedOrganization: 'tenant',
-        organization_id: 'scope-platform', methods: { workflow: { createOrganizationServer: true } } }] }));
+        organization_id: 'scope-platform', authorize: { workflow: { createOrganizationServer: true } } }] }));
     const payload = { method: 'workflow.createOrganizationServer', organization_id: 'scope-platform', host: 'platform.test',
         managedOrganization: 'tenant', apikey: 'managed-scope-key' };
     assert.ok(await check({ ...payload }));
@@ -28,8 +27,11 @@ test('authorization cannot rewrite the managed tenant reference', async () => {
         { code: 'AUTHORIZATION_DENIED' });
 });
 
-test('the seeded managed role grants both parent workflows only within the assigned tenant', async t => {
-    const role = keys.object.find(record => record._id === '6b0700000000000000000021');
+test('a managed role grants both parent workflows only within the assigned tenant', async t => {
+    const role = {
+        _id: '6b0700000000000000000021',
+        authorize: { workflow: { createOrganizationServer: true, deleteOrganizationServer: true } }
+    };
     const originalRole = structuredClone(role);
     useDB(t, async query => ({ object: query.filter
         ? [{ key: 'workflow-role-key', organization_id: 'role-platform', managedOrganization: 'tenant', roles: [role._id] }]
