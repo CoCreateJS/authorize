@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crudServer } from '@cocreate/crud';
-import { check } from '../src/index.js';
+import { check, init } from '../src/index.js';
+
+function useDB(t, send) {
+    init({ db: { execute: send } });
+    t.after(() => init({}));
+}
 
 function authorizationDocument(key) {
     return {
@@ -14,7 +18,7 @@ function authorizationDocument(key) {
 }
 
 test('user ID rules use the trusted check argument without data.socket', async t => {
-    t.mock.method(crudServer, 'send', async request => ({
+    useDB(t, async request => ({
         object: [authorizationDocument(request.filter.query.$or[1]?.key || 'trusted-user')]
     }));
 
@@ -32,7 +36,7 @@ test('user ID rules use the trusted check argument without data.socket', async t
 });
 
 test('nested $user_id filters use the trusted check argument without changing data.user_id', async t => {
-    t.mock.method(crudServer, 'send', async request => ({
+    useDB(t, async request => ({
         object: [{
             key: 'trusted-filter-user',
             organization_id: 'org',
@@ -61,7 +65,7 @@ test('nested $user_id filters use the trusted check argument without changing da
 });
 
 test('unauthenticated requests cannot use a supplied data user ID for $user_id rules', async t => {
-    t.mock.method(crudServer, 'send', async request => ({
+    useDB(t, async request => ({
         object: [authorizationDocument(request.filter.query.$or[1]?.key || 'api-key')]
     }));
 
@@ -76,23 +80,39 @@ test('unauthenticated requests cannot use a supplied data user ID for $user_id r
     assert.equal(result, false);
 });
 
-test('cache refresh ignores reads and refreshes once after a key mutation', async t => {
-    let reads = 0;
-    const key = 'cached-event-user';
-    t.mock.method(crudServer, 'send', async () => {
-        reads++;
-        return { object: [{ key, organization_id: 'event-org', admin: true }] };
+test('each authorization check reads the current permissions from DB', async t => {
+    const reads = [];
+    const key = 'fresh-permissions-key';
+    const organization_id = 'fresh-permissions-org';
+    const document = { key, organization_id, methods: { 'object.read': true } };
+    useDB(t, async request => {
+        reads.push(request);
+        return { object: [document] };
     });
-    assert.equal(await check({ method: 'object.read', organization_id: 'event-org' }, key), true);
-    assert.equal(reads, 1);
-    process.emit('crud-event', {
-        method: 'object.read', array: 'keys', organization_id: 'event-org', object: [{ key }]
-    });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(reads, 1);
-    process.emit('crud-event', {
-        method: 'object.update', array: 'keys', organization_id: 'event-org', object: [{ key }]
-    });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(reads, 2);
+    const data = { method: 'object.read', organization_id, apikey: key };
+    assert.equal((await check({ ...data })).authorized.method, 'object.read');
+    document.methods['object.read'] = false;
+    assert.equal(await check({ ...data }), false);
+    assert.equal(reads.length, 2);
+    for (const request of reads) {
+        assert.equal(request.method, 'object.read');
+        assert.equal(request.array, 'keys');
+        assert.equal(request.organization_id, organization_id);
+        assert.ok(request.filter.query.$or.some(condition => condition.key === key));
+    }
+});
+
+test('DB permissions match the prefixed method and sanitize its root records', async t => {
+    const organization_id = 'db-permissions-org';
+    const apikey = 'db-permissions-key';
+    useDB(t, async () => ({ object: [{
+        key: apikey, organization_id,
+        methods: { db: { object: { read: { $keys: { private: false } } } } }
+    }] }));
+    const request = { method: 'db.object.read', organization_id, apikey,
+        object: [{ uuid: 'record', private: 'secret' }] };
+    const result = await check(request);
+    assert.equal(result.authorized.method, 'db.object.read');
+    assert.deepEqual(result.authorized.object, [{ uuid: 'record' }]);
+    assert.equal(await check({ ...request, method: 'object.read' }), false);
 });

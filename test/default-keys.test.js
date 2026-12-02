@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { crudServer } from '@cocreate/crud/server';
-import { check } from '../src/index.js';
+import { check, init } from '../src/index.js';
 
 function fixture(t, organization_id, documents, roles = []) {
     const requests = [];
-    t.mock.method(crudServer, 'send', async request => {
+    const db = { async execute(request) {
         requests.push(structuredClone(request));
         if (!request.filter) return { object: structuredClone(roles) };
         const limit = request.filter.limit;
         return { object: structuredClone(limit ? documents.slice(0, limit) : documents) };
-    });
-    return { requests, payload: { method: 'object.read', organization_id, apikey: `test-${organization_id}` } };
+    } };
+    init({ db });
+    t.after(() => init({}));
+    return { db, requests, payload: { method: 'object.read', organization_id, apikey: `test-${organization_id}` } };
 }
 
 test('multiple default records cannot exclude the supplied admin key', async t => {
@@ -22,23 +23,25 @@ test('multiple default records cannot exclude the supplied admin key', async t =
         { key: `test-${org}`, organization_id: org, admin: true }
     ]);
     assert.equal(await check(payload), true);
-    assert.equal(requests[0].filter.limit, undefined);
+    assert.equal(requests[0].filter.limit, 0);
     assert.ok(requests[0].filter.query.$or.some(query => query.key === payload.apikey));
 });
 
 test('all default permissions and role references are merged with the supplied key', async t => {
     const org = 'default-merge-regression';
+    const compactUuid = '019fd11122227a998ab2aabbccddeeff';
+    const hyphenatedUuid = '019fd111-3333-7a99-8ab2-aabbccddeeff';
     const { requests, payload } = fixture(t, org, [
-        { default: true, organization_id: org, 'methods.object.read': true, roles: ['role-one'] },
-        { default: 1, organization_id: org, 'methods.object.update': true, roles: ['role-two', 'role-one'] },
-        { key: `test-${org}`, organization_id: org, 'methods.object.delete': true, roles: ['role-three'] }
+        { default: true, organization_id: org, 'methods.object.read': true, roles: [compactUuid] },
+        { default: 1, organization_id: org, 'methods.object.update': true, roles: ['role-two', compactUuid] },
+        { key: `test-${org}`, organization_id: org, 'methods.object.delete': true, roles: [hyphenatedUuid] }
     ], [{}]);
     for (const method of ['object.read', 'object.update', 'object.delete']) {
         const request = { ...payload, method };
         assert.equal((await check(request)).authorized, request);
     }
-    assert.deepEqual(requests[1].object, [{ _id: 'role-one' }, { _id: 'role-two' }, { _id: 'role-three' }]);
-    assert.equal(requests.length, 2, 'The merged authorization is cached after loading keys and roles');
+    assert.deepEqual(requests[1].object, [{ uuid: compactUuid }, { _id: 'role-two' }, { uuid: hyphenatedUuid }]);
+    assert.equal(requests.length, 6, 'Each check reads keys and roles');
 });
 
 test('requests without a supplied key merge every default', async t => {
@@ -52,6 +55,19 @@ test('requests without a supplied key merge every default', async t => {
         const request = { ...payload, method };
         assert.equal((await check(request)).authorized, request);
     }
+});
+
+test('a legacy key scope is accepted only for its organization UUID', async t => {
+    const uuid = '019fd11122227a998ab2aabbccddeeff';
+    const legacyId = '5ff747727005da1c272740ab';
+    const { db, payload } = fixture(t, uuid, [
+        { key: `test-${uuid}`, organization_id: legacyId, admin: true }
+    ]);
+    db.getOrganization = async ({ uuid: requested }) => ({
+        uuid: requested, _id: requested === uuid ? legacyId : '60f747727005da1c272740ac'
+    });
+    assert.equal(await check(payload), true);
+    assert.equal(await check({ ...payload, organization_id: '019fd11133337a998ab2aabbccddeeff' }), false);
 });
 
 test('explicit admin false remains a configured override', async t => {

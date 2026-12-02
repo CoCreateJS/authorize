@@ -15,12 +15,15 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  ********************************************************************************/
 
-import { getValueFromObject, dotNotationToObject } from "@cocreate/utils";
-import { crudClient } from "@cocreate/crud/client";
-import { crudServer } from "@cocreate/crud/server";
+import { getValueFromObject, dotNotationToObject, documentSelector } from "@cocreate/utils";
 import { createHash } from "node:crypto";
 
-const organizations = {};
+let db;
+
+export function init(server) {
+    db = server.db;
+    return { check, request };
+}
 
 /**
  * Safely converts flexible representations of booleans ("true", "false", 1, 0, "1", "0")
@@ -46,93 +49,13 @@ function parseBoolean(value) {
     return undefined;
 }
 
-if (typeof window !== "undefined") {
-    if (crudClient && typeof crudClient.listen === "function") {
-        crudClient.listen("object.update", (data) => {
-            updateAuthorization(data);
-        });
-
-        crudClient.listen("object.delete", (data) => {
-            deleteAuthorization(data);
-        });
+async function readRecords(request) {
+    const response = await db.execute(request);
+    const error = Array.isArray(response?.error) ? response.error.join("; ") : response?.error;
+    if (response?.success === false || error || !Array.isArray(response?.object)) {
+        throw new Error(error || "Unable to read authorization records");
     }
-} else {
-    if (typeof process !== "undefined") {
-        process.on("crud-event", async (data) => {
-            // Safely route deletes vs updates to maintain precise cache sync
-            if (data.method === "object.delete") {
-                deleteAuthorization(data);
-            } else if (data.method === "object.create" || data.method === "object.update") {
-                updateAuthorization(data);
-            }
-        });
-    }
-}
-
-/**
- * Updates the cached authorization for a specific key within an organization.
- *
- * @param {object} data - The data object containing array, object, and organization_id.
- * @returns {Promise<void>}
- * @private
- * @environment server
- */
-async function updateAuthorization(data) {
-    const { array, object, organization_id } = data;
-
-    if (array === "keys" && Array.isArray(object) && object.length > 0) {
-        // Clear the tenant cache so user API key rotation takes effect immediately.
-        delete organizations[organization_id];
-    }
-}
-
-/**
- * Deletes the cached authorization for a specific key within an organization.
- *
- * @param {object} data - The data object containing array, object, and organization_id.
- * @returns {Promise<void>}
- * @private
- * @environment server
- */
-async function deleteAuthorization(data) {
-    const { array, object, organization_id } = data;
-
-    if (array === "keys" && Array.isArray(object) && object.length > 0) {
-        delete organizations[organization_id];
-    }
-}
-
-/**
- * Retrieves the cached authorization for a specific key within an organization.
- * Safely handles concurrent request promises to avoid race conditions.
- *
- * @param {string} key - The authorization key (e.g., user ID or API key).
- * @param {object} data - The data object containing organization_id.
- * @returns {Promise<object>} A promise that resolves to the authorization details.
- * @private
- * @environment server
- */
-async function getAuthorization(key, data) {
-    const { organization_id } = data;
-    if (!organization_id) return { error: "An organization_id is required" };
-
-    if (!organizations[organization_id]) {
-        organizations[organization_id] = {};
-    }
-
-    // Cache promise directly to deduplicate concurrent requests for the same key
-    if (!organizations[organization_id][key]) {
-        organizations[organization_id][key] = readAuthorization(key, data);
-    }
-
-    try {
-        const resolvedAuth = await organizations[organization_id][key];
-        organizations[organization_id][key] = resolvedAuth;
-        return resolvedAuth;
-    } catch (error) {
-        delete organizations[organization_id][key];
-        return { error };
-    }
+    return response.object;
 }
 
 /**
@@ -148,7 +71,7 @@ async function getAuthorization(key, data) {
 async function readAuthorization(key, data) {
     try {
         const { organization_id, host } = data;
-        if (!organization_id) return { error: "An organization_id is required" };
+        if (!db?.execute) return { error: "Authorization requires DB initialization" };
         const apiKeyHash = key ? createHash("sha256").update(key).digest("hex") : null;
 
         const request = {
@@ -157,6 +80,7 @@ async function readAuthorization(key, data) {
             array: "keys",
             organization_id,
             filter: {
+                limit: 0,
                 query: {
                     $or: key
                         ? [{ default: true }, { key }, { api_key_hash: apiKeyHash }, { default: "true" }, { default: 1 }]
@@ -165,10 +89,10 @@ async function readAuthorization(key, data) {
             }
         };
 
-        const authRes = await crudServer.send(request);
+        const keys = await readRecords(request);
 
-        if (authRes && Array.isArray(authRes.object) && authRes.object.length) {
-            const objs = authRes.object;
+        if (keys.length) {
+            const objs = structuredClone(keys);
             const defaultDocs = objs.filter((o) => o && parseBoolean(o.default) === true);
             const keyDoc = key
                 ? objs.find((o) => o && o.key === key) ||
@@ -192,18 +116,14 @@ async function readAuthorization(key, data) {
             // Fetch and merge role permissions if roles exist
             if (authorization.roles.length) {
                 const role_ids = authorization.roles
-                    .filter(Boolean)
-                    .map((_id) => ({ _id }));
+                    .filter(id => typeof id === 'string' && id)
+                    .map(documentSelector);
 
                 if (role_ids.length > 0) {
-                    delete request.filter;
-                    request.object = role_ids;
-
-                    const rolesRes = await crudServer.send(request);
-                    const roles = (rolesRes && rolesRes.object) || [];
-
+                    const { filter, ...roleRequest } = request;
+                    const roles = await readRecords({ ...roleRequest, object: role_ids });
                     for (const role of roles) {
-                        authorization = dotNotationToObject(authorization, role);
+                        authorization = dotNotationToObject(authorization, structuredClone(role));
                     }
                 }
             }
@@ -261,13 +181,16 @@ async function checkAuthorization({ key, data, user_id }) {
     if (!data.organization_id) return { error: "organization_id is required" };
     if (!data.method) return { error: "method is required" };
 
-    const authorized = await getAuthorization(key, data);
+    const authorized = await readAuthorization(key, data);
 
     if (!authorized || authorized.error) return authorized;
 
     // Verify organization ID scoping
     if (authorized.organization_id && authorized.organization_id !== data.organization_id) {
-        return false;
+        const organization = await db?.getOrganization({ uuid: data.organization_id });
+        if (organization?.uuid !== data.organization_id || organization._id !== authorized.organization_id) {
+            return false;
+        }
     }
 
     // A managed key may act only for its assigned tenant, within platform scope.
@@ -369,6 +292,8 @@ async function checkMethodMatch(data, authorized, match, user_id) {
         : "";
 
     const rawKeys = [];
+    const [namespace, root] = data.method.split(".");
+    const type = namespace === "db" ? root : namespace;
 
     if (Array.isArray(authorized)) {
         for (const rule of authorized) {
@@ -382,7 +307,6 @@ async function checkMethodMatch(data, authorized, match, user_id) {
                     const opStatus = await checkMethodOperators(data, key, authorized[key], user_id);
                     if (typeof opStatus === "boolean") status = opStatus;
                 } else if (key === "$keys") {
-                    const type = data.method.split(".")[0];
                     if (data[type]) {
                         rawKeys.push(authorized[key]);
                     }
@@ -398,7 +322,6 @@ async function checkMethodMatch(data, authorized, match, user_id) {
     if (rawKeys.length > 0) {
         const { inclusion, exclusion } = parsePermissions(rawKeys);
         if (inclusion || exclusion) {
-            const type = data.method.split(".")[0];
             if (data[type]) {
                 data[type] = sanitizeData(data[type], inclusion, exclusion);
                 status = true;
@@ -506,7 +429,7 @@ function checkAuthorizationData(data, authorization, key, user_id) {
 function applyFilter(data, authorization, authorizationKey, user_id) {
     const keyParts = authorizationKey.split(".");
     const operator = keyParts.pop();
-    const key = keyParts.join(".");
+    let key = keyParts.join(".");
 
     const supportedOperators = [
         "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in", "$nin",
@@ -530,6 +453,7 @@ function applyFilter(data, authorization, authorizationKey, user_id) {
             value = user_id;
             // Prevent unauthenticated undefined tokens from matching undefined fields
             if (!value) return false;
+            if (key === "_id" && documentSelector(value).uuid) key = "uuid";
         }
 
         const securityConstraint = { [key]: { [operator]: value } };
@@ -713,7 +637,7 @@ export async function request(data, user_id) {
     return result;
 }
 
-export default { check, request };
+export default { init, check, request };
 
 /**
  * A secure, real-time multi-tenant authorization framework and permission evaluation engine featuring hierarchical dot-notation routing, dynamic query filter injection, and deep payload field sanitization.

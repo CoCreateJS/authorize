@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { crudServer } from '@cocreate/crud/server';
-import { check, request } from '../src/index.js';
+import { check, init, request } from '../src/index.js';
 import keys from '../../../app/src/apps/api-keys/config/data.json' with { type: 'json' };
 
+function useDB(t, send) {
+    init({ db: { execute: send } });
+    t.after(() => init({}));
+}
+
 test('a managed credential is restricted to its assigned tenant', async t => {
-    t.mock.method(crudServer, 'send', async () => ({ object: [{ key: 'managed-scope-key', managedOrganization: 'tenant',
+    useDB(t, async () => ({ object: [{ key: 'managed-scope-key', managedOrganization: 'tenant',
         organization_id: 'scope-platform', methods: { workflow: { createOrganizationServer: true } } }] }));
     const payload = { method: 'workflow.createOrganizationServer', organization_id: 'scope-platform', host: 'platform.test',
         managedOrganization: 'tenant', apikey: 'managed-scope-key' };
@@ -26,7 +30,8 @@ test('authorization cannot rewrite the managed tenant reference', async () => {
 
 test('the seeded managed role grants both parent workflows only within the assigned tenant', async t => {
     const role = keys.object.find(record => record._id === '6b0700000000000000000021');
-    t.mock.method(crudServer, 'send', async query => ({ object: query.filter
+    const originalRole = structuredClone(role);
+    useDB(t, async query => ({ object: query.filter
         ? [{ key: 'workflow-role-key', organization_id: 'role-platform', managedOrganization: 'tenant', roles: [role._id] }]
         : [role] }));
     for (const name of ['createOrganizationServer', 'deleteOrganizationServer']) {
@@ -35,4 +40,5 @@ test('the seeded managed role grants both parent workflows only within the assig
         assert.equal((await request({ ...payload })).method, payload.method);
         await assert.rejects(request({ ...payload, managedOrganization: 'other' }), { code: 'AUTHORIZATION_DENIED' });
     }
+    assert.deepEqual(role, originalRole, 'Permission merges leave DB role records unchanged');
 });
