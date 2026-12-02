@@ -36,7 +36,7 @@ The engine reads specific evaluation tokens within your permission definitions t
 
 | Core Rule Operator | Action Evaluation & Resolution |
 | --- | --- |
-| **`$user_id`** | Resolves dynamically against session properties, pulling the verified user ID from active socket or request configurations. |
+| **`$userId`** | Resolves dynamically against session properties, pulling the verified user ID from active socket or request configurations. |
 | **`$storage` / `$database`** | Intercepts validation cycles, checking incoming parameters explicitly against target database partitions. |
 | **`$array` / `$index`** | Scans collection array parameters dynamically to verify target indices or resource keys align with tenant scopes. |
 | **`$keys`** | Triggers the field-level data sanitization firewall, identifying fields allowed for reading/writing. |
@@ -64,7 +64,7 @@ import authorize from '@cocreate/authorize';
 server.authorize = authorize.init(server);
 
 const requestPayload = {
-  organization_id: "64b9a32e18f21bc56789abcd",
+  organizationId: "64b9a32e18f21bc56789abcd",
   authorize: "db.object.read.profile",
   host: "app.cocreate.js",
   apikey: "cc-sk-live-90210xfdsa...",
@@ -90,11 +90,11 @@ if (evaluationResult === false) {
 
 ## How it Works
 
-1. **Context Interception & Fallback:** The execution pipeline enters through `check()`. The framework initializes checking structures against the explicit `user_id` context. If the resolution returns `false` or errors out, it intercepts request metrics and retries using `data.apikey`.
+1. **Context Interception & Fallback:** The execution pipeline enters through `check()`. The framework initializes checking structures against the explicit `userId` context. If the resolution returns `false` or errors out, it intercepts request metrics and retries using `data.apikey`.
 2. **Read keys from DB:** After `authorize.init(server)`, each check reads the matching key and defaults for the organization from `server.db`.
 3. **Role Expansion & Deep Merging:** The engine reads the fetched rules, maps associated arrays via `dotNotationToObject`, gathers any assigned structural roles (`roles`), and issues secondary pipelines to retrieve each role profile. It then executes deep-merging loops to fold role rules into a single authorization blueprint.
 4. **Hierarchical Authorization Mapping:** Each key's `authorize` object defines its allowed operation paths and rules. `checkAuthorize()` matches the request operation against that object, walking up dot-notation paths (e.g., `stripe.customers.subscriptions.delete` → `stripe.customers.subscriptions` → `stripe.customers` → `stripe` → `*`) when no exact rule exists.
-5. **Dynamic Filter Injection:** If rule evaluations match parameter queries, `applyFilter()` isolates operators like `$eq` or `$ne`. It automatically maps contextual criteria (such as shifting `$user_id` into the user's active session ID) and transforms the target query structure directly while backing up `data.filter.original`.
+5. **Dynamic Filter Injection:** If rule evaluations match parameter queries, `applyFilter()` isolates operators like `$eq` or `$ne`. It automatically maps contextual criteria (such as shifting `$userId` into the user's active session ID) and transforms the target query structure directly while backing up `data.filter.original`.
 6. **Payload Cleansing & Automatic Filter Restoration:** Fields pass through `parsePermissions()` to filter out restricted parameters via `sanitizeData()`. On pass 2 (outbound sanitization), `check()` automatically restores the original query filter before dispatch.
 
 Key and role records define permission rules only through `authorize`:
@@ -166,7 +166,7 @@ The framework expects standard transaction blocks containing routing properties 
 
 | Field Element | Type | Role |
 | --- | --- | --- |
-| `organization_id` | `String` | **Required.** Anchors the request context to isolated tenant databases. |
+| `organizationId` | `String` | **Required.** Anchors the request context to isolated tenant databases. |
 | `authorize` | `String` | Preferred. The namespace path of the active request (e.g., `"db.object.read"` or `"stripe.customers.subscriptions.delete"`). |
 | `method` | `String` | Temporary fallback when `authorize` is absent. Uses the same operation path format. |
 | `host` | `String` | Environmental host context checked against explicit key domain limitations. |
@@ -211,7 +211,7 @@ For broader system configurations and API guides, please visit our [CoCreate Aut
 This software is dual-licensed under the GNU Affero General Public License version 3 (AGPLv3) and a commercial license.
 ## Authorized request helper
 
-`await authorize.request(envelope, user_id?)` calls the service's `check()` method and returns the sanitized execution envelope without its transport `apikey`. It snapshots organization, host, authorize path, method, API, endpoint and array before checking, then rejects any changes to those targets, including in-place mutations. Denials and malformed authorization results throw an error with `code: 'AUTHORIZATION_DENIED'`; authorization service errors propagate to the caller.
+`await authorize.request(envelope, userId?)` calls the service's `check()` method and returns the sanitized execution envelope without its transport `apikey`. It snapshots organization, host, authorize path, method, API, endpoint and array before checking, then rejects any changes to those targets, including in-place mutations. Denials and malformed authorization results throw an error with `code: 'AUTHORIZATION_DENIED'`; authorization service errors propagate to the caller.
 
 Modules own their entrances and decide when to call this helper after resolving resource context. Credential verification, HTTP parsing, webhook signature verification and trusted internal execution stay with their respective services. Existing `check()` behavior is unchanged.
 

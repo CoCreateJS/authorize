@@ -10,9 +10,9 @@ function useDB(t, send) {
 function authorizationDocument(key) {
     return {
         key,
-        organization_id: 'org',
+        organizationId: 'org',
         authorize: {
-            'db.object.read': { '$storage': '$user_id' }
+            'db.object.read': { '$storage': '$userId' }
         }
     };
 }
@@ -24,26 +24,26 @@ test('user ID rules use the trusted check argument without data.socket', async t
 
     const data = {
         method: 'db.object.read',
-        organization_id: 'org',
+        organizationId: 'org',
         storage: 'trusted-user',
-        user_id: 'message-sender'
+        userId: 'message-sender'
     };
     const result = await check(data, 'trusted-user');
 
     assert.equal(result.authorized, data);
-    assert.equal(data.user_id, 'message-sender');
+    assert.equal(data.userId, 'message-sender');
     assert.equal('socket' in data, false);
 });
 
-test('nested $user_id filters use the trusted check argument without changing data.user_id', async t => {
+test('nested $userId filters use the trusted check argument without changing data.userId', async t => {
     useDB(t, async request => ({
         object: [{
             key: 'trusted-filter-user',
-            organization_id: 'org',
+            organizationId: 'org',
             authorize: {
                 'db.object.read': {
                     '$storage': {
-                        users: { 'filter.query.owner_id.$eq': '$user_id' }
+                        users: { 'filter.query.owner_id.$eq': '$userId' }
                     }
                 }
             }
@@ -52,29 +52,29 @@ test('nested $user_id filters use the trusted check argument without changing da
 
     const data = {
         method: 'db.object.read',
-        organization_id: 'org',
+        organizationId: 'org',
         storage: 'users',
-        user_id: 'message-sender'
+        userId: 'message-sender'
     };
     const result = await check(data, 'trusted-filter-user');
 
     assert.equal(result.authorized, data);
     assert.equal(data.filter.query['filter.query.owner_id'].$eq, 'trusted-filter-user');
-    assert.equal(data.user_id, 'message-sender');
+    assert.equal(data.userId, 'message-sender');
     assert.equal('socket' in data, false);
 });
 
-test('unauthenticated requests cannot use a supplied data user ID for $user_id rules', async t => {
+test('unauthenticated requests cannot use a supplied data user ID for $userId rules', async t => {
     useDB(t, async request => ({
         object: [authorizationDocument(request.filter.query.$or[1]?.key || 'api-key')]
     }));
 
     const result = await check({
         method: 'db.object.read',
-        organization_id: 'org',
+        organizationId: 'org',
         apikey: 'api-key',
         storage: 'forged-user',
-        user_id: 'forged-user'
+        userId: 'forged-user'
     });
 
     assert.equal(result, false);
@@ -83,13 +83,13 @@ test('unauthenticated requests cannot use a supplied data user ID for $user_id r
 test('each authorization check reads the current permissions from DB', async t => {
     const reads = [];
     const key = 'fresh-permissions-key';
-    const organization_id = 'fresh-permissions-org';
-    const document = { key, organization_id, authorize: { 'db.object.read': true } };
+    const organizationId = 'fresh-permissions-org';
+    const document = { key, organizationId, authorize: { 'db.object.read': true } };
     useDB(t, async request => {
         reads.push(request);
         return { object: [document] };
     });
-    const data = { method: 'db.object.read', organization_id, apikey: key };
+    const data = { method: 'db.object.read', organizationId, apikey: key };
     assert.equal((await check({ ...data })).authorized.method, 'db.object.read');
     document.authorize['db.object.read'] = false;
     assert.equal(await check({ ...data }), false);
@@ -97,19 +97,19 @@ test('each authorization check reads the current permissions from DB', async t =
     for (const request of reads) {
         assert.equal(request.method, 'db.object.read');
         assert.equal(request.array, 'keys');
-        assert.equal(request.organization_id, organization_id);
+        assert.equal(request.organizationId, organizationId);
         assert.ok(request.filter.query.$or.some(condition => condition.key === key));
     }
 });
 
 test('DB authorization path matches and sanitizes its root records', async t => {
-    const organization_id = 'db-permissions-org';
+    const organizationId = 'db-permissions-org';
     const apikey = 'db-permissions-key';
     useDB(t, async () => ({ object: [{
-        key: apikey, organization_id,
+        key: apikey, organizationId,
         authorize: { db: { object: { read: { $keys: { private: false } } } } }
     }] }));
-    const request = { authorize: 'db.object.read', organization_id, apikey,
+    const request = { authorize: 'db.object.read', organizationId, apikey,
         object: [{ uuid: 'record', private: 'secret' }] };
     const result = await check(request);
     assert.equal(result.authorized.authorize, 'db.object.read');

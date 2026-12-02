@@ -63,14 +63,14 @@ async function readRecords(request) {
  * Merges default permissions, key-specific permissions, and associated roles.
  *
  * @param {string} key - The authorization key (e.g., user ID or API key).
- * @param {object} data - Request details containing organization_id and host.
+ * @param {object} data - Request details containing organizationId and host.
  * @returns {Promise<object>}
  * @private
  * @environment server
  */
 async function readAuthorization(key, data) {
     try {
-        const { organization_id, host } = data;
+        const { organizationId, host } = data;
         if (!db?.execute) return { error: "Authorization requires DB initialization" };
         const apiKeyHash = key ? createHash("sha256").update(key).digest("hex") : null;
 
@@ -78,7 +78,7 @@ async function readAuthorization(key, data) {
             method: "db.object.read",
             host,
             array: "keys",
-            organization_id,
+            organizationId,
             filter: {
                 limit: 0,
                 query: {
@@ -139,16 +139,16 @@ async function readAuthorization(key, data) {
 }
 
 /**
- * Validates authorization using user_id first, falling back to apikey.
+ * Validates authorization using userId first, falling back to apikey.
  * Automatically restores original query filters if present from a previous pass.
  *
- * @param {object} data - Request details including apikey and organization_id.
- * @param {string} user_id - The user ID for validation.
+ * @param {object} data - Request details including apikey and organizationId.
+ * @param {string} userId - The user ID for validation.
  * @returns {Promise<object|boolean>}
  * @public
  * @environment server
  */
-export async function check(data, user_id) {
+export async function check(data, userId) {
     // Automatically restore original filter if present from a previous pass
     if (data && data.filter && data.filter.original !== undefined) {
         restoreFilter(data);
@@ -156,12 +156,12 @@ export async function check(data, user_id) {
 
     let authorization = false;
 
-    if (user_id) {
-        authorization = await checkAuthorization({ key: user_id, data, user_id });
+    if (userId) {
+        authorization = await checkAuthorization({ key: userId, data, userId });
     }
 
     if (!authorization || authorization.error) {
-        authorization = await checkAuthorization({ key: data.apikey, data, user_id });
+        authorization = await checkAuthorization({ key: data.apikey, data, userId });
     }
 
     return authorization;
@@ -177,8 +177,8 @@ export async function check(data, user_id) {
  * @private
  * @environment server
  */
-async function checkAuthorization({ key, data, user_id }) {
-    if (!data.organization_id) return { error: "organization_id is required" };
+async function checkAuthorization({ key, data, userId }) {
+    if (!data.organizationId) return { error: "organizationId is required" };
     const authorize = getAuthorizePath(data);
     if (typeof authorize !== "string" || !authorize) return { error: "authorize is required" };
 
@@ -187,9 +187,9 @@ async function checkAuthorization({ key, data, user_id }) {
     if (!authorized || authorized.error) return authorized;
 
     // Verify organization ID scoping
-    if (authorized.organization_id && authorized.organization_id !== data.organization_id) {
-        const organization = await db?.getOrganization({ uuid: data.organization_id });
-        if (organization?.uuid !== data.organization_id || organization._id !== authorized.organization_id) {
+    if (authorized.organizationId && authorized.organizationId !== data.organizationId) {
+        const organization = await db?.getOrganization({ uuid: data.organizationId });
+        if (organization?.uuid !== data.organizationId || organization._id !== authorized.organizationId) {
             return false;
         }
     }
@@ -216,7 +216,7 @@ async function checkAuthorization({ key, data, user_id }) {
         return { error: "Authorization does not define authorize permissions" };
     }
 
-    const status = await checkAuthorize(data, permissions, authorize, user_id);
+    const status = await checkAuthorize(data, permissions, authorize, userId);
     if (!status) return false;
 
     return { authorized: data };
@@ -238,13 +238,13 @@ function getAuthorizePath(data) {
  * @private
  * @environment server
  */
-async function checkAuthorize(data, authorized, authorize, user_id) {
+async function checkAuthorize(data, authorized, authorize, userId) {
     if (!authorized || typeof authorized !== "object") return false;
 
     // 1. Direct match on exact path (handles both flat dot-notated keys and deep object paths)
     const directMatch = getValueFromObject(authorized, authorize) ?? authorized[authorize];
     if (directMatch !== undefined) {
-        return await checkAuthorizeMatch(data, directMatch, authorize, user_id);
+        return await checkAuthorizeMatch(data, directMatch, authorize, userId);
     }
 
     // 2. Cascading match up dot-notation hierarchy (e.g. "stripe.customers.post" -> "stripe.customers" -> "stripe")
@@ -255,14 +255,14 @@ async function checkAuthorize(data, authorized, authorize, user_id) {
             const parentPath = parts.join(".");
             const parentMatch = getValueFromObject(authorized, parentPath) ?? authorized[parentPath];
             if (parentMatch !== undefined) {
-                return await checkAuthorizeMatch(data, parentMatch, parentPath, user_id);
+                return await checkAuthorizeMatch(data, parentMatch, parentPath, userId);
             }
         }
     }
 
     // 3. Fallback to global wildcard "*"
     if (authorized["*"] !== undefined) {
-        return await checkAuthorizeMatch(data, authorized["*"], "*", user_id);
+        return await checkAuthorizeMatch(data, authorized["*"], "*", userId);
     }
 
     return false;
@@ -278,7 +278,7 @@ async function checkAuthorize(data, authorized, authorize, user_id) {
  * @private
  * @environment server
  */
-async function checkAuthorizeMatch(data, authorized, matchedPath, user_id) {
+async function checkAuthorizeMatch(data, authorized, matchedPath, userId) {
     // Evaluate explicit boolean/numeric/string booleans first
     const boolVal = parseBoolean(authorized);
     if (boolVal !== undefined) {
@@ -302,21 +302,21 @@ async function checkAuthorizeMatch(data, authorized, matchedPath, user_id) {
 
     if (Array.isArray(authorized)) {
         for (const rule of authorized) {
-            const ruleStatus = await checkAuthorizeMatch(data, rule, remainingPath || matchedPath, user_id);
+            const ruleStatus = await checkAuthorizeMatch(data, rule, remainingPath || matchedPath, userId);
             if (ruleStatus === true) status = true;
         }
     } else if (typeof authorized === "object" && authorized !== null) {
         for (const key of Object.keys(authorized)) {
             if (key.startsWith("$")) {
                 if (["$storage", "$database", "$array", "$index", "$endpoint"].includes(key)) {
-                    const opStatus = await checkAuthorizeOperators(data, key, authorized[key], user_id);
+                    const opStatus = await checkAuthorizeOperators(data, key, authorized[key], userId);
                     if (typeof opStatus === "boolean") status = opStatus;
                 } else if (key === "$keys") {
                     if (data[type]) {
                         rawKeys.push(authorized[key]);
                     }
                 } else {
-                    const filterStatus = applyFilter(data, authorized[key], key, user_id);
+                    const filterStatus = applyFilter(data, authorized[key], key, userId);
                     if (filterStatus) status = true;
                 }
             }
@@ -337,9 +337,9 @@ async function checkAuthorizeMatch(data, authorized, matchedPath, user_id) {
     // Check nested fallback matches (* or exact remaining path)
     if (remainingPath && !status && typeof authorized === "object" && authorized !== null) {
         if (authorized[remainingPath] !== undefined) {
-            status = await checkAuthorizeMatch(data, authorized[remainingPath], remainingPath, user_id);
+            status = await checkAuthorizeMatch(data, authorized[remainingPath], remainingPath, userId);
         } else if (authorized["*"] !== undefined) {
-            status = await checkAuthorizeMatch(data, authorized["*"], remainingPath, user_id);
+            status = await checkAuthorizeMatch(data, authorized["*"], remainingPath, userId);
         }
     }
 
@@ -351,10 +351,10 @@ async function checkAuthorizeMatch(data, authorized, matchedPath, user_id) {
  * @private
  * @environment server
  */
-async function checkAuthorizeOperators(data, key, authorization, user_id) {
+async function checkAuthorizeOperators(data, key, authorization, userId) {
     try {
-        if (authorization === "$user_id") {
-            authorization = user_id;
+        if (authorization === "$userId") {
+            authorization = userId;
             if (!authorization) return false;
         }
 
@@ -364,7 +364,7 @@ async function checkAuthorizeOperators(data, key, authorization, user_id) {
             if (!data[type]) return undefined;
 
             if (typeof data[type] === "string") {
-                return checkAuthorizationData(data, authorization, data[type], user_id);
+                return checkAuthorizationData(data, authorization, data[type], userId);
             }
 
             if (Array.isArray(data[type])) {
@@ -376,7 +376,7 @@ async function checkAuthorizeOperators(data, key, authorization, user_id) {
                         ? data[type][i].name
                         : data[type][i];
 
-                    const authResult = checkAuthorizationData(data, authorization, itemData, user_id);
+                    const authResult = checkAuthorizationData(data, authorization, itemData, userId);
                     if (authResult === false) return false;
                     if (authResult === undefined) allAuthorized = undefined;
                 }
@@ -384,7 +384,7 @@ async function checkAuthorizeOperators(data, key, authorization, user_id) {
             }
 
             if (typeof data[type] === "object" && data[type] !== null) {
-                return checkAuthorizationData(data, authorization, data[type].name, user_id);
+                return checkAuthorizationData(data, authorization, data[type].name, userId);
             }
         }
 
@@ -400,7 +400,7 @@ async function checkAuthorizeOperators(data, key, authorization, user_id) {
  * @private
  * @environment server
  */
-function checkAuthorizationData(data, authorization, key, user_id) {
+function checkAuthorizationData(data, authorization, key, userId) {
     if (typeof authorization === "string") {
         return key === authorization ? true : undefined;
     }
@@ -412,7 +412,7 @@ function checkAuthorizationData(data, authorization, key, user_id) {
     if (typeof authorization === "object" && authorization !== null) {
         if (typeof authorization[key] === "object" && authorization[key] !== null) {
             for (const queryKey of Object.keys(authorization[key])) {
-                return applyFilter(data, authorization[key], queryKey, user_id);
+                return applyFilter(data, authorization[key], queryKey, userId);
             }
         }
 
@@ -427,11 +427,11 @@ function checkAuthorizationData(data, authorization, key, user_id) {
 /**
  * Appends query conditions to request payload filter object.
  * Preserves original query in data.filter.original and wraps conditions safely in $and.
- * Replaces $user_id token with active session or user ID.
+ * Replaces $userId token with active session or user ID.
  * @private
  * @environment server
  */
-function applyFilter(data, authorization, authorizationKey, user_id) {
+function applyFilter(data, authorization, authorizationKey, userId) {
     const keyParts = authorizationKey.split(".");
     const operator = keyParts.pop();
     let key = keyParts.join(".");
@@ -453,9 +453,9 @@ function applyFilter(data, authorization, authorizationKey, user_id) {
 
         let value = typeof authorization === "string" ? authorization : authorization[authorizationKey];
 
-        // Resolve $user_id from the authenticated principal supplied by the caller.
-        if (value === "$user_id") {
-            value = user_id;
+        // Resolve $userId from the authenticated principal supplied by the caller.
+        if (value === "$userId") {
+            value = userId;
             // Prevent unauthenticated undefined tokens from matching undefined fields
             if (!value) return false;
             if (key === "_id" && documentSelector(value).uuid) key = "uuid";
@@ -620,16 +620,16 @@ function generateDotNotation(data, path, isExclusion = false) {
  * Uses this service's check method when called as authorize.request().
  *
  * @param {object} data - Server-scoped request envelope, including any API key.
- * @param {string} [user_id] - Authenticated user identity supplied by the caller.
+ * @param {string} [userId] - Authenticated user identity supplied by the caller.
  * @returns {Promise<object>} Authorized envelope with the transport API key removed.
  * @throws {Error} AUTHORIZATION_DENIED when permission or scope validation fails.
  * @public
  * @environment server
  */
-export async function request(data, user_id) {
-    const fields = ['organization_id', 'host', 'managedOrganization', 'authorize', 'method', 'api', 'endpoint', 'array'];
+export async function request(data, userId) {
+    const fields = ['organizationId', 'host', 'managedOrganization', 'authorize', 'method', 'api', 'endpoint', 'array'];
     const expected = Object.fromEntries(fields.map(field => [field, data[field]]));
-    const permission = await (this?.check || check)(data, user_id);
+    const permission = await (this?.check || check)(data, userId);
     const error = permission?.error;
     const failed = Array.isArray(error) ? error.length > 0 : Boolean(error);
     const authorized = permission === true ? data : permission?.authorized;
