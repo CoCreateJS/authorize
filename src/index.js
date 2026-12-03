@@ -179,8 +179,8 @@ export async function check(data, userId) {
  */
 async function checkAuthorization({ key, data, userId }) {
     if (!data.organizationId) return { error: "organizationId is required" };
-    const authorize = getAuthorizePath(data);
-    if (typeof authorize !== "string" || !authorize) return { error: "authorize is required" };
+    const execute = data?.execute;
+    if (typeof execute !== "string" || !execute) return { error: "execute is required" };
 
     const authorized = await readAuthorization(key, data);
 
@@ -216,14 +216,10 @@ async function checkAuthorization({ key, data, userId }) {
         return { error: "Authorization does not define authorize permissions" };
     }
 
-    const status = await checkAuthorize(data, permissions, authorize, userId);
+    const status = await checkAuthorize(data, permissions, execute, userId);
     if (!status) return false;
 
     return { authorized: data };
-}
-
-function getAuthorizePath(data) {
-    return data?.authorize || data?.method;
 }
 
 /**
@@ -238,18 +234,18 @@ function getAuthorizePath(data) {
  * @private
  * @environment server
  */
-async function checkAuthorize(data, authorized, authorize, userId) {
+async function checkAuthorize(data, authorized, executePath, userId) {
     if (!authorized || typeof authorized !== "object") return false;
 
     // 1. Direct match on exact path (handles both flat dot-notated keys and deep object paths)
-    const directMatch = getValueFromObject(authorized, authorize) ?? authorized[authorize];
+    const directMatch = getValueFromObject(authorized, executePath) ?? authorized[executePath];
     if (directMatch !== undefined) {
-        return await checkAuthorizeMatch(data, directMatch, authorize, userId);
+        return await checkAuthorizeMatch(data, directMatch, executePath, userId);
     }
 
     // 2. Cascading match up dot-notation hierarchy (e.g. "stripe.customers.post" -> "stripe.customers" -> "stripe")
-    if (authorize.includes(".")) {
-        const parts = authorize.split(".");
+    if (executePath.includes(".")) {
+        const parts = executePath.split(".");
         while (parts.length > 1) {
             parts.pop();
             const parentPath = parts.join(".");
@@ -273,7 +269,7 @@ async function checkAuthorize(data, authorized, authorize, userId) {
  *
  * @param {object} data - Input payload.
  * @param {boolean|string|number|object|Array} authorized - Permission rule definition.
- * @param {string} match - Current method match key.
+ * @param {string} match - Current operation path match key.
  * @returns {Promise<boolean>}
  * @private
  * @environment server
@@ -291,7 +287,7 @@ async function checkAuthorizeMatch(data, authorized, matchedPath, userId) {
     }
 
     let status = false;
-    const operation = getAuthorizePath(data);
+    const operation = data.execute;
     const remainingPath = operation.startsWith(matchedPath + ".")
         ? operation.slice(matchedPath.length + 1)
         : "";

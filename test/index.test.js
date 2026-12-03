@@ -102,7 +102,7 @@ test('each authorization check reads the current permissions from DB', async t =
     }
 });
 
-test('DB authorization path matches and sanitizes its root records', async t => {
+test('execute authorization path matches and legacy method is ignored', async t => {
     const organizationId = 'db-permissions-org';
     const apikey = 'db-permissions-key';
     useDB(t, async () => ({ object: [{
