@@ -10,7 +10,7 @@ function useDB(t, send) {
 test('a managed credential is restricted to its assigned tenant', async t => {
     useDB(t, async () => ({ object: [{ key: 'managed-scope-key', managedOrganization: 'tenant',
         organizationId: 'scope-platform', authorize: { workflow: { createOrganizationServer: true } } }] }));
-    const payload = { method: 'workflow.createOrganizationServer', organizationId: 'scope-platform', host: 'platform.test',
+    const payload = { execute: 'workflow.createOrganizationServer', organizationId: 'scope-platform', host: 'platform.test',
         managedOrganization: 'tenant', apikey: 'managed-scope-key' };
     assert.ok(await check({ ...payload }));
     const authorized = await request({ ...payload });
@@ -22,7 +22,7 @@ test('a managed credential is restricted to its assigned tenant', async t => {
 });
 
 test('authorization cannot rewrite the managed tenant reference', async () => {
-    const payload = { method: 'workflow.createOrganizationServer', organizationId: 'platform', managedOrganization: 'tenant' };
+    const payload = { execute: 'workflow.createOrganizationServer', organizationId: 'platform', managedOrganization: 'tenant' };
     await assert.rejects(request.call({ check: async () => ({ authorized: { ...payload, managedOrganization: 'other' } }) }, payload),
         { code: 'AUTHORIZATION_DENIED' });
 });
@@ -37,9 +37,9 @@ test('a managed role grants both parent workflows only within the assigned tenan
         ? [{ key: 'workflow-role-key', organizationId: 'role-platform', managedOrganization: 'tenant', roles: [role._id] }]
         : [role] }));
     for (const name of ['createOrganizationServer', 'deleteOrganizationServer']) {
-        const payload = { method: `workflow.${name}`, organizationId: 'role-platform', host: 'platform.test',
+        const payload = { execute: `workflow.${name}`, organizationId: 'role-platform', host: 'platform.test',
             managedOrganization: 'tenant', apikey: 'workflow-role-key' };
-        assert.equal((await request({ ...payload })).method, payload.method);
+        assert.equal((await request({ ...payload })).execute, payload.execute);
         await assert.rejects(request({ ...payload, managedOrganization: 'other' }), { code: 'AUTHORIZATION_DENIED' });
     }
     assert.deepEqual(role, originalRole, 'Permission merges leave DB role records unchanged');

@@ -75,7 +75,7 @@ async function readAuthorization(key, data) {
         const apiKeyHash = key ? createHash("sha256").update(key).digest("hex") : null;
 
         const request = {
-            method: "db.object.read",
+            execute: "db.object.read",
             host,
             array: "keys",
             organizationId,
@@ -233,7 +233,7 @@ function getAuthorizePath(data) {
  *
  * @param {object} data - Request data.
  * @param {object} authorized - The key's authorize permissions tree.
- * @param {string} authorize - Operation path (e.g. "stripe.customers.post" or "db.object.read").
+ * @param {string} executePath - Operation path (e.g. "stripe.customers.post" or "db.object.read").
  * @returns {Promise<boolean>}
  * @private
  * @environment server
@@ -627,7 +627,7 @@ function generateDotNotation(data, path, isExclusion = false) {
  * @environment server
  */
 export async function request(data, userId) {
-    const fields = ['organizationId', 'host', 'managedOrganization', 'authorize', 'method', 'api', 'endpoint', 'array'];
+    const fields = ['organizationId', 'host', 'managedOrganization', 'execute', 'api', 'endpoint', 'array'];
     const expected = Object.fromEntries(fields.map(field => [field, data[field]]));
     const permission = await (this?.check || check)(data, userId);
     const error = permission?.error;

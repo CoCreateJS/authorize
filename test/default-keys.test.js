@@ -12,7 +12,7 @@ function fixture(t, organizationId, documents, roles = []) {
     } };
     init({ db });
     t.after(() => init({}));
-    return { db, requests, payload: { method: 'db.object.read', organizationId, apikey: `test-${organizationId}` } };
+    return { db, requests, payload: { execute: 'db.object.read', organizationId, apikey: `test-${organizationId}` } };
 }
 
 test('multiple default records cannot exclude the supplied admin key', async t => {
@@ -36,8 +36,8 @@ test('all default permissions and role references are merged with the supplied k
         { default: 1, organizationId: org, 'authorize.object.update': true, roles: ['role-two', compactUuid] },
         { key: `test-${org}`, organizationId: org, 'authorize.object.delete': true, roles: [hyphenatedUuid] }
     ], [{}]);
-    for (const method of ['db.object.read', 'db.object.update', 'db.object.delete']) {
-        const request = { ...payload, method };
+    for (const execute of ['db.object.read', 'db.object.update', 'db.object.delete']) {
+        const request = { ...payload, execute };
         assert.equal((await check(request)).authorized, request);
     }
     assert.deepEqual(requests[1].object, [{ uuid: compactUuid }, { _id: 'role-two' }, { uuid: hyphenatedUuid }]);
@@ -51,8 +51,8 @@ test('requests without a supplied key merge every default', async t => {
         { default: 'true', organizationId: org, 'authorize.object.update': true }
     ]);
     delete payload.apikey;
-    for (const method of ['db.object.read', 'db.object.update']) {
-        const request = { ...payload, method };
+    for (const execute of ['db.object.read', 'db.object.update']) {
+        const request = { ...payload, execute };
         assert.equal((await check(request)).authorized, request);
     }
 });

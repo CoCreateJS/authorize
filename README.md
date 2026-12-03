@@ -65,7 +65,7 @@ server.authorize = authorize.init(server);
 
 const requestPayload = {
   organizationId: "64b9a32e18f21bc56789abcd",
-  authorize: "db.object.read.profile",
+  execute: "db.object.read.profile",
   host: "app.cocreate.js",
   apikey: "cc-sk-live-90210xfdsa...",
   // Targets to evaluate/sanitize
@@ -110,7 +110,7 @@ Key and role records define permission rules only through `authorize`:
 
 `methods` and `actions` are not read by the authorization engine.
 
-The request operation path is read from `authorize` first, then from `method` as a temporary compatibility fallback. If both fields are present, `authorize` takes precedence.
+The incoming request operation path comes from `execute` only. The legacy `method` field is not supported. `authorize` belongs to the key record and contains its permission rules; it is not an incoming request field.
 
 ---
 
@@ -167,8 +167,7 @@ The framework expects standard transaction blocks containing routing properties 
 | Field Element | Type | Role |
 | --- | --- | --- |
 | `organizationId` | `String` | **Required.** Anchors the request context to isolated tenant databases. |
-| `authorize` | `String` | Preferred. The namespace path of the active request (e.g., `"db.object.read"` or `"stripe.customers.subscriptions.delete"`). |
-| `method` | `String` | Temporary fallback when `authorize` is absent. Uses the same operation path format. |
+| `execute` | `String` | CoCreate operation path for the active request (e.g., `"db.object.read"` or `"stripe.customers.subscriptions.delete"`). Required on operation envelopes and used to select the permission rule in the key record. |
 | `host` | `String` | Environmental host context checked against explicit key domain limitations. |
 | `apikey` | `String` | Authentication token utilized as a fallback routing vector if no explicit user context exists. |
 | `object` | `Object|Array` | The primary data payload structural container undergoing field-level sanitization. |
@@ -211,7 +210,7 @@ For broader system configurations and API guides, please visit our [CoCreate Aut
 This software is dual-licensed under the GNU Affero General Public License version 3 (AGPLv3) and a commercial license.
 ## Authorized request helper
 
-`await authorize.request(envelope, userId?)` calls the service's `check()` method and returns the sanitized execution envelope without its transport `apikey`. It snapshots organization, host, authorize path, method, API, endpoint and array before checking, then rejects any changes to those targets, including in-place mutations. Denials and malformed authorization results throw an error with `code: 'AUTHORIZATION_DENIED'`; authorization service errors propagate to the caller.
+`await authorize.request(envelope, userId?)` calls the service's `check()` method and returns the sanitized execution envelope without its transport `apikey`. It snapshots organization, host, execute operation, API, endpoint and array before checking, then rejects any changes to those targets, including in-place mutations. Denials and malformed authorization results throw an error with `code: 'AUTHORIZATION_DENIED'`; authorization service errors propagate to the caller.
 
 Modules own their entrances and decide when to call this helper after resolving resource context. Credential verification, HTTP parsing, webhook signature verification and trusted internal execution stay with their respective services. Existing `check()` behavior is unchanged.
 

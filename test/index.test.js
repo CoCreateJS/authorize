@@ -23,7 +23,7 @@ test('user ID rules use the trusted check argument without data.socket', async t
     }));
 
     const data = {
-        method: 'db.object.read',
+        execute: 'db.object.read',
         organizationId: 'org',
         storage: 'trusted-user',
         userId: 'message-sender'
@@ -51,7 +51,7 @@ test('nested $userId filters use the trusted check argument without changing dat
     }));
 
     const data = {
-        method: 'db.object.read',
+        execute: 'db.object.read',
         organizationId: 'org',
         storage: 'users',
         userId: 'message-sender'
@@ -70,7 +70,7 @@ test('unauthenticated requests cannot use a supplied data user ID for $userId ru
     }));
 
     const result = await check({
-        method: 'db.object.read',
+        execute: 'db.object.read',
         organizationId: 'org',
         apikey: 'api-key',
         storage: 'forged-user',
@@ -89,13 +89,13 @@ test('each authorization check reads the current permissions from DB', async t =
         reads.push(request);
         return { object: [document] };
     });
-    const data = { method: 'db.object.read', organizationId, apikey: key };
-    assert.equal((await check({ ...data })).authorized.method, 'db.object.read');
+    const data = { execute: 'db.object.read', organizationId, apikey: key };
+    assert.equal((await check({ ...data })).authorized.execute, 'db.object.read');
     document.authorize['db.object.read'] = false;
     assert.equal(await check({ ...data }), false);
     assert.equal(reads.length, 2);
     for (const request of reads) {
-        assert.equal(request.method, 'db.object.read');
+        assert.equal(request.execute, 'db.object.read');
         assert.equal(request.array, 'keys');
         assert.equal(request.organizationId, organizationId);
         assert.ok(request.filter.query.$or.some(condition => condition.key === key));
@@ -109,10 +109,12 @@ test('DB authorization path matches and sanitizes its root records', async t => 
         key: apikey, organizationId,
         authorize: { db: { object: { read: { $keys: { private: false } } } } }
     }] }));
-    const request = { authorize: 'db.object.read', organizationId, apikey,
+    const request = { execute: 'db.object.read', organizationId, apikey,
         object: [{ uuid: 'record', private: 'secret' }] };
     const result = await check(request);
-    assert.equal(result.authorized.authorize, 'db.object.read');
+    assert.equal(result.authorized.execute, 'db.object.read');
     assert.deepEqual(result.authorized.object, [{ uuid: 'record' }]);
-    assert.equal(await check({ ...request, authorize: undefined, method: 'db.object.read' }), false);
+    assert.equal(await check({ ...request, execute: 'db.object.update' }), false);
+    assert.equal((await check({ ...request, execute: undefined, method: 'db.object.read' })).error,
+        'execute is required');
 });
