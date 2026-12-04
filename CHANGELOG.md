@@ -1,3 +1,25 @@
+# [3.0.0](https://github.com/CoCreateJS/authorize/compare/v2.1.2...v3.0.0) (2026-12-04)
+
+
+* feat!: use camelCase identity fields ([3ad0b9a](https://github.com/CoCreateJS/authorize/commit/3ad0b9a39f8254fe56285526012cbf47cf7ceefe))
+
+
+### Bug Fixes
+
+* align CRUD methods with DB namespace ([f029c8e](https://github.com/CoCreateJS/authorize/commit/f029c8e68a99ff05d8da53eae1a3c9be8a978058))
+* standardize execute database payloads ([63f9ff1](https://github.com/CoCreateJS/authorize/commit/63f9ff165fd8e363f7145a03d4b3308aceb35772))
+
+
+### Features
+
+* authorize API keys by hash ([df13206](https://github.com/CoCreateJS/authorize/commit/df132065043166338837ea6ea49cca50627218d8))
+* support default authorization keys ([e67de71](https://github.com/CoCreateJS/authorize/commit/e67de710f6b261fa90f6e0b8129b68ea968206ae))
+
+
+### BREAKING CHANGES
+
+* Replace organization_id and user_id contracts with organizationId and userId.
+
 ## [2.1.2](https://github.com/CoCreateJS/authorize/compare/v2.1.1...v2.1.2) (2026-11-07)
 
 
