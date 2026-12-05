@@ -216,7 +216,12 @@ async function checkAuthorization({ key, data, userId }) {
         return { error: "Authorization does not define authorize permissions" };
     }
 
-    const status = await checkAuthorize(data, permissions, execute, userId);
+    const executeParts = execute.split(".");
+    const directApi = executeParts[0] === "api" && data.method !== undefined;
+    const authorizationPath = directApi
+        ? ["api", executeParts[1], "$direct", ...executeParts.slice(2)].join(".")
+        : execute;
+    const status = await checkAuthorize(data, permissions, authorizationPath, userId, directApi ? 3 : 1);
     if (!status) return false;
 
     return { authorized: data };
@@ -234,24 +239,24 @@ async function checkAuthorization({ key, data, userId }) {
  * @private
  * @environment server
  */
-async function checkAuthorize(data, authorized, executePath, userId) {
+async function checkAuthorize(data, authorized, executePath, userId, minimumDepth = 1) {
     if (!authorized || typeof authorized !== "object") return false;
 
     // 1. Direct match on exact path (handles both flat dot-notated keys and deep object paths)
     const directMatch = getValueFromObject(authorized, executePath) ?? authorized[executePath];
     if (directMatch !== undefined) {
-        return await checkAuthorizeMatch(data, directMatch, executePath, userId);
+        return await checkAuthorizeMatch(data, directMatch, executePath, userId, executePath);
     }
 
     // 2. Cascading match up dot-notation hierarchy (e.g. "stripe.customers.post" -> "stripe.customers" -> "stripe")
     if (executePath.includes(".")) {
         const parts = executePath.split(".");
-        while (parts.length > 1) {
+        while (parts.length > minimumDepth) {
             parts.pop();
             const parentPath = parts.join(".");
             const parentMatch = getValueFromObject(authorized, parentPath) ?? authorized[parentPath];
             if (parentMatch !== undefined) {
-                return await checkAuthorizeMatch(data, parentMatch, parentPath, userId);
+                return await checkAuthorizeMatch(data, parentMatch, parentPath, userId, executePath);
             }
         }
     }
@@ -274,7 +279,7 @@ async function checkAuthorize(data, authorized, executePath, userId) {
  * @private
  * @environment server
  */
-async function checkAuthorizeMatch(data, authorized, matchedPath, userId) {
+async function checkAuthorizeMatch(data, authorized, matchedPath, userId, operationPath = data.execute) {
     // Evaluate explicit boolean/numeric/string booleans first
     const boolVal = parseBoolean(authorized);
     if (boolVal !== undefined) {
@@ -287,18 +292,18 @@ async function checkAuthorizeMatch(data, authorized, matchedPath, userId) {
     }
 
     let status = false;
-    const operation = data.execute;
+    const operation = operationPath;
     const remainingPath = operation.startsWith(matchedPath + ".")
         ? operation.slice(matchedPath.length + 1)
         : "";
 
     const rawKeys = [];
     const [namespace, root] = operation.split(".");
-    const type = namespace === "db" ? root : namespace;
+    const type = namespace === "db" ? root : namespace === "api" ? root : namespace;
 
     if (Array.isArray(authorized)) {
         for (const rule of authorized) {
-            const ruleStatus = await checkAuthorizeMatch(data, rule, remainingPath || matchedPath, userId);
+            const ruleStatus = await checkAuthorizeMatch(data, rule, remainingPath || matchedPath, userId, operationPath);
             if (ruleStatus === true) status = true;
         }
     } else if (typeof authorized === "object" && authorized !== null) {
@@ -333,9 +338,9 @@ async function checkAuthorizeMatch(data, authorized, matchedPath, userId) {
     // Check nested fallback matches (* or exact remaining path)
     if (remainingPath && !status && typeof authorized === "object" && authorized !== null) {
         if (authorized[remainingPath] !== undefined) {
-            status = await checkAuthorizeMatch(data, authorized[remainingPath], remainingPath, userId);
+            status = await checkAuthorizeMatch(data, authorized[remainingPath], remainingPath, userId, operationPath);
         } else if (authorized["*"] !== undefined) {
-            status = await checkAuthorizeMatch(data, authorized["*"], remainingPath, userId);
+            status = await checkAuthorizeMatch(data, authorized["*"], remainingPath, userId, operationPath);
         }
     }
 
@@ -357,20 +362,25 @@ async function checkAuthorizeOperators(data, key, authorization, userId) {
         if (key.startsWith("$")) {
             const type = key.substring(1);
 
-            if (!data[type]) return undefined;
+            let value = data[type];
+            if (type === "endpoint" && value === undefined && data.execute?.startsWith("api.")) {
+                const [, , ...segments] = data.execute.split(".");
+                value = data.method !== undefined ? segments.join("/") : segments.join(".");
+            }
+            if (value === undefined || value === null || value === "") return undefined;
 
-            if (typeof data[type] === "string") {
-                return checkAuthorizationData(data, authorization, data[type], userId);
+            if (typeof value === "string") {
+                return checkAuthorizationData(data, authorization, value, userId);
             }
 
-            if (Array.isArray(data[type])) {
-                if (!data[type].length) return undefined;
+            if (Array.isArray(value)) {
+                if (!value.length) return undefined;
 
                 let allAuthorized = true;
-                for (let i = 0; i < data[type].length; i++) {
-                    const itemData = typeof data[type][i] === "object" && data[type][i] !== null
-                        ? data[type][i].name
-                        : data[type][i];
+                for (let i = 0; i < value.length; i++) {
+                    const itemData = typeof value[i] === "object" && value[i] !== null
+                        ? value[i].name
+                        : value[i];
 
                     const authResult = checkAuthorizationData(data, authorization, itemData, userId);
                     if (authResult === false) return false;
@@ -379,8 +389,8 @@ async function checkAuthorizeOperators(data, key, authorization, userId) {
                 return allAuthorized;
             }
 
-            if (typeof data[type] === "object" && data[type] !== null) {
-                return checkAuthorizationData(data, authorization, data[type].name, userId);
+            if (typeof value === "object" && value !== null) {
+                return checkAuthorizationData(data, authorization, value.name, userId);
             }
         }
 
@@ -623,7 +633,7 @@ function generateDotNotation(data, path, isExclusion = false) {
  * @environment server
  */
 export async function request(data, userId) {
-    const fields = ['organizationId', 'host', 'managedOrganization', 'execute', 'api', 'endpoint', 'array'];
+    const fields = ['organizationId', 'host', 'managedOrganization', 'execute', 'method', 'array'];
     const expected = Object.fromEntries(fields.map(field => [field, data[field]]));
     const permission = await (this?.check || check)(data, userId);
     const error = permission?.error;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { check, init } from '../src/index.js';
+import { check, init, request } from '../src/index.js';
 
 function useDB(t, send) {
     init({ db: { execute: send } });
@@ -100,6 +100,27 @@ test('each authorization check reads the current permissions from DB', async t =
         assert.equal(request.organizationId, organizationId);
         assert.ok(request.filter.query.$or.some(condition => condition.key === key));
     }
+});
+
+test('configured API endpoints and direct API paths use separate authorization branches', async t => {
+    const document = {
+        key: 'api-path-key', organizationId: 'org',
+        authorize: { 'api.stripe': true }
+    };
+    useDB(t, async () => ({ object: [document] }));
+
+    const configured = { execute: 'api.stripe.customers.create', organizationId: 'org', apikey: 'api-path-key' };
+    assert.equal((await check(configured)).authorized, configured);
+
+    const direct = { execute: 'api.stripe.customers', method: 'post', organizationId: 'org', apikey: 'api-path-key' };
+    assert.equal(await check(direct), false, 'provider-level configured endpoint permission does not grant direct access');
+
+    document.authorize = { 'api.stripe.$direct.customers': true };
+    assert.equal((await check(direct)).authorized, direct);
+
+    await assert.rejects(request.call({ check: async payload => ({
+        authorized: { ...payload, method: 'delete' }
+    }) }, direct), { code: 'AUTHORIZATION_DENIED' });
 });
 
 test('execute authorization path matches and legacy method is ignored', async t => {
