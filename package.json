@@ -1,19 +1,28 @@
 {
   "name": "@cocreate/authorize",
   "version": "3.0.0",
-  "description": "A secure, real-time multi-tenant authorization framework and permission evaluation engine featuring hierarchical dot-notation routing, dynamic query filter injection, and deep payload field sanitization.",
+  "description": "Declarative, data-driven authorization engine for secure multi-tenant applications, with hierarchical permissions, role-based and attribute-based access control, dynamic query filtering and field-level payload sanitization across API and database operations.",
   "keywords": [
+    "cocreatejs",
+    "javascript",
+    "nodejs",
     "authorization",
-    "permission-engine",
-    "role-inheritance",
-    "data-sanitization",
-    "multi-tenant",
-    "cache-invalidation",
-    "query-filter-injection",
-    "field-level-security",
     "access-control",
     "rbac",
-    "abac"
+    "abac",
+    "role-based-access-control",
+    "attribute-based-access-control",
+    "hierarchical-permissions",
+    "multi-tenant",
+    "security",
+    "query-filtering",
+    "data-sanitization",
+    "permissions",
+    "permission-engine",
+    "role-inheritance",
+    "cache-invalidation",
+    "query-filter-injection",
+    "field-level-security"
   ],
   "publishConfig": {
     "access": "public"
