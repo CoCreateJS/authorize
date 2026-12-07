@@ -68,7 +68,7 @@ async function readRecords(request) {
  * @private
  * @environment server
  */
-async function readAuthorization(key, data) {
+async function readAuthorization(key, data, credentialType) {
     try {
         const { organizationId, host } = data;
         if (!db?.execute) return { error: "Authorization requires DB initialization" };
@@ -83,7 +83,14 @@ async function readAuthorization(key, data) {
                 limit: 0,
                 query: {
                     $or: key
-                        ? [{ default: true }, { key }, { api_key_hash: apiKeyHash }, { default: "true" }, { default: 1 }]
+                        ? [
+                            { default: true },
+                            { key },
+                            { api_key_hash: apiKeyHash },
+                            ...(credentialType === "userId" ? [{ uuid: key, type: "user" }] : []),
+                            { default: "true" },
+                            { default: 1 }
+                        ]
                         : [{ default: true }, { default: "true" }, { default: 1 }]
                 }
             }
@@ -94,10 +101,14 @@ async function readAuthorization(key, data) {
         if (keys.length) {
             const objs = structuredClone(keys);
             const defaultDocs = objs.filter((o) => o && parseBoolean(o.default) === true);
-            const keyDoc = key
-                ? objs.find((o) => o && o.key === key) ||
-                    objs.find((o) => o && o.api_key_hash === apiKeyHash)
+            const keyDocByUuid = credentialType === "userId"
+                ? objs.find((o) => o && o.uuid === key && o.type === "user")
                 : undefined;
+            const keyDocByKey = key ? objs.find((o) => o && o.key === key) : undefined;
+            const keyDocByHash = key && !keyDocByKey
+                ? objs.find((o) => o && o.api_key_hash === apiKeyHash)
+                : undefined;
+            const keyDoc = keyDocByUuid || keyDocByKey || keyDocByHash;
 
             // Preserve the existing override order: configured defaults overlay
             // the supplied key. Every matching default participates in the merge.
@@ -157,11 +168,16 @@ export async function check(data, userId) {
     let authorization = false;
 
     if (userId) {
-        authorization = await checkAuthorization({ key: userId, data, userId });
+        authorization = await checkAuthorization({ key: userId, data, userId, credentialType: "userId" });
     }
 
     if (!authorization || authorization.error) {
-        authorization = await checkAuthorization({ key: data.apikey, data, userId });
+        authorization = await checkAuthorization({
+            key: data.apikey,
+            data,
+            userId,
+            credentialType: data.apikey ? "api-key" : "default"
+        });
     }
 
     return authorization;
@@ -177,12 +193,12 @@ export async function check(data, userId) {
  * @private
  * @environment server
  */
-async function checkAuthorization({ key, data, userId }) {
+async function checkAuthorization({ key, data, userId, credentialType }) {
     if (!data.organizationId) return { error: "organizationId is required" };
     const execute = data?.execute;
     if (typeof execute !== "string" || !execute) return { error: "execute is required" };
 
-    const authorized = await readAuthorization(key, data);
+    const authorized = await readAuthorization(key, data, credentialType);
 
     if (!authorized || authorized.error) return authorized;
 
