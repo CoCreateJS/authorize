@@ -13,7 +13,7 @@ let server;
 
 export function init(context) {
     server = context;
-    return { check, request };
+    return { request };
 }
 
 async function readRecords(request) {
@@ -108,81 +108,25 @@ async function readKeys(data, userId) {
     return ordered;
 }
 
-async function scopeMatches(record, data) {
-    if (record.organizationId && record.organizationId !== data.organizationId) {
-        const organization = await server?.db?.getOrganization?.({ uuid: data.organizationId });
-        if (organization?.uuid !== data.organizationId || organization._id !== record.organizationId) {
-            return false;
-        }
-    }
-
-    if (record.managedOrganization && record.managedOrganization !== data.managedOrganization) {
-        return false;
-    }
-
-    if (Array.isArray(record.host) && record.host.length > 0 &&
-        !record.host.includes(data.host) && !record.host.includes("*")) {
-        return false;
-    }
-
-    return true;
-}
-
 /**
- * Evaluates the default policy, then the authenticated principal, then its roles
- * in the order stored on the user record. The API-key path is standalone.
+ * Loads the applicable key records and passes their ASTs to Evaluate in order.
+ * Returns the same payload after every applicable AST has run.
  */
-export async function check(data, trustedUserId) {
+export async function request(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
         throw new TypeError("Authorization payload must be an object");
     }
 
-    data.authorize = false;
-    try {
-        if (!data.organizationId) throw new Error("organizationId is required");
-        if (typeof server?.evaluate !== "function") throw new Error("Authorization requires Evaluate initialization");
+    if (!data.organizationId) throw new Error("organizationId is required");
+    if (typeof server?.evaluate !== "function") throw new Error("Authorization requires Evaluate initialization");
 
-        const userId = trustedUserId !== undefined ? trustedUserId : data.userId;
-        const keys = await readKeys(data, userId);
-        const evaluationPayload = { ...data, authorize: false };
-        if (userId && !data.apikey) evaluationPayload.userId = userId;
-        else delete evaluationPayload.userId;
-
-        for (const key of keys) {
-            if (!await scopeMatches(key, data)) return data;
-            if (key.authorize === undefined) continue;
-            await server.evaluate({ executeAST: key.authorize, payload: evaluationPayload });
-        }
-
-        data.authorize = evaluationPayload.authorize === true;
-        return data;
-    } catch (error) {
-        data.authorize = false;
-        throw error;
-    }
-}
-
-/**
- * Authorizes an external operation and returns its sanitized execution envelope.
- *
- * @param {object} data - Server-scoped request envelope, including any API key.
- * @param {string} [userId] - Authenticated user identity supplied by the caller.
- * @returns {Promise<object>} Authorized envelope with the transport API key removed.
- * @throws {Error} AUTHORIZATION_DENIED when permission or scope validation fails.
- */
-export async function request(data, userId) {
-    const fields = ["organizationId", "host", "managedOrganization", "execute", "method", "array"];
-    const expected = Object.fromEntries(fields.map(field => [field, data[field]]));
-    const checked = await (this?.check || check)(data, userId);
-
-    if (checked.authorize !== true || fields.some(field => checked[field] !== expected[field])) {
-        throw Object.assign(new Error("Operation is not authorized."), { code: "AUTHORIZATION_DENIED" });
+    const keys = await readKeys(data, data.userId);
+    for (const key of keys) {
+        if (key.authorize === undefined) continue;
+        await server.evaluate({ executeAST: key.authorize, payload: data });
     }
 
-    const result = { ...checked };
-    delete result.authorize;
-    delete result.apikey;
-    return result;
+    return data;
 }
 
-export default { init, check, request };
+export default { init, request };
