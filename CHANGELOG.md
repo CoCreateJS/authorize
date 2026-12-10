@@ -1,3 +1,10 @@
+## [3.0.2](https://github.com/CoCreateJS/authorize/compare/v3.0.1...v3.0.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* update CoCreate dependency ranges ([ab30883](https://github.com/CoCreateJS/authorize/commit/ab308832c7d72898730cae3d39c98ca12abb9842))
+
 ## [3.0.1](https://github.com/CoCreateJS/authorize/compare/v3.0.0...v3.0.1) (2026-12-10)
 
 
