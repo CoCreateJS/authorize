@@ -1,3 +1,11 @@
+## [3.0.1](https://github.com/CoCreateJS/authorize/compare/v3.0.0...v3.0.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* normalize authorization routing ([f647060](https://github.com/CoCreateJS/authorize/commit/f647060c1bdf70618eb678e776ea0036a7491391))
+* update dependencies and release automation ([4c705ef](https://github.com/CoCreateJS/authorize/commit/4c705ef7d41ed333ef132e1c5ee8b6261b012d4e))
+
 # [3.0.0](https://github.com/CoCreateJS/authorize/compare/v2.1.2...v3.0.0) (2026-12-04)
 
 
