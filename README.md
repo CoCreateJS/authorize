@@ -85,8 +85,8 @@ Key and role records store Evaluate ASTs in `authorize`:
 
 ```json
 {
-  "type": "key",
-  "key": "standalone-api-key",
+  "type": "apiKey",
+  "apiKey": "standalone-api-key",
   "authorize": {
     "$payload.authorize": true
   }
@@ -107,7 +107,7 @@ The trusted entry point puts the authenticated user ID on the payload before cal
 | `host` | Host scope for the database read. |
 | `execute` | Operation interpreted by the stored AST. |
 | `userId` | Trusted authenticated user UUID, when the request uses a user session. |
-| `apikey` | Explicit standalone API key, when the request uses a key credential. |
+| `apiKey` | Explicit standalone API key, when the request uses a key credential. |
 | Other fields | The rest of the operation payload, available to Evaluate and its AST. |
 
 ---

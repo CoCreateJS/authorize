@@ -9,7 +9,7 @@ function useDB(t, send) {
 
 function authorizationDocument(key) {
     return {
-        key,
+        type: 'apiKey', status: 'active', apiKey: key,
         organizationId: 'org',
         authorize: {
             'db.object.read': { '$storage': '$userId' }
@@ -19,7 +19,7 @@ function authorizationDocument(key) {
 
 test('user ID rules use the trusted check argument without data.socket', async t => {
     useDB(t, async request => ({
-        object: [authorizationDocument(request.filter.query.$or[1]?.key || 'trusted-user')]
+        object: [authorizationDocument(request.filter.query.$or[1]?.apiKey || 'trusted-user')]
     }));
 
     const data = {
@@ -38,7 +38,7 @@ test('user ID rules use the trusted check argument without data.socket', async t
 test('nested $userId filters use the trusted check argument without changing data.userId', async t => {
     useDB(t, async request => ({
         object: [{
-            key: 'trusted-filter-user',
+            type: 'user', status: 'active', uuid: 'trusted-filter-user',
             organizationId: 'org',
             authorize: {
                 'db.object.read': {
@@ -66,13 +66,13 @@ test('nested $userId filters use the trusted check argument without changing dat
 
 test('unauthenticated requests cannot use a supplied data user ID for $userId rules', async t => {
     useDB(t, async request => ({
-        object: [authorizationDocument(request.filter.query.$or[1]?.key || 'api-key')]
+        object: [authorizationDocument(request.filter.query.$or[1]?.apiKey || 'api-key')]
     }));
 
     const result = await check({
         execute: 'db.object.read',
         organizationId: 'org',
-        apikey: 'api-key',
+        apiKey: 'api-key',
         storage: 'forged-user',
         userId: 'forged-user'
     });
@@ -84,12 +84,12 @@ test('each authorization check reads the current permissions from DB', async t =
     const reads = [];
     const key = 'fresh-permissions-key';
     const organizationId = 'fresh-permissions-org';
-    const document = { key, organizationId, authorize: { 'db.object.read': true } };
+    const document = { type: 'apiKey', status: 'active', apiKey: key, organizationId, authorize: { 'db.object.read': true } };
     useDB(t, async request => {
         reads.push(request);
         return { object: [document] };
     });
-    const data = { execute: 'db.object.read', organizationId, apikey: key };
+    const data = { execute: 'db.object.read', organizationId, apiKey: key };
     assert.equal((await check({ ...data })).authorized.execute, 'db.object.read');
     document.authorize['db.object.read'] = false;
     assert.equal(await check({ ...data }), false);
@@ -98,21 +98,21 @@ test('each authorization check reads the current permissions from DB', async t =
         assert.equal(request.execute, 'db.object.read');
         assert.equal(request.array, 'keys');
         assert.equal(request.organizationId, organizationId);
-        assert.ok(request.filter.query.$or.some(condition => condition.key === key));
+        assert.ok(request.filter.query.$or.some(condition => condition.apiKey === key));
     }
 });
 
 test('configured API endpoints and direct API paths use separate authorization branches', async t => {
     const document = {
-        key: 'api-path-key', organizationId: 'org',
+        type: 'apiKey', status: 'active', apiKey: 'api-path-key', organizationId: 'org',
         authorize: { 'api.stripe': true }
     };
     useDB(t, async () => ({ object: [document] }));
 
-    const configured = { execute: 'api.stripe.customers.create', organizationId: 'org', apikey: 'api-path-key' };
+    const configured = { execute: 'api.stripe.customers.create', organizationId: 'org', apiKey: 'api-path-key' };
     assert.equal((await check(configured)).authorized, configured);
 
-    const direct = { execute: 'api.stripe.customers', method: 'post', organizationId: 'org', apikey: 'api-path-key' };
+    const direct = { execute: 'api.stripe.customers', method: 'post', organizationId: 'org', apiKey: 'api-path-key' };
     assert.equal(await check(direct), false, 'provider-level configured endpoint permission does not grant direct access');
 
     document.authorize = { 'api.stripe.$direct.customers': true };
@@ -125,12 +125,12 @@ test('configured API endpoints and direct API paths use separate authorization b
 
 test('execute authorization path matches and legacy method is ignored', async t => {
     const organizationId = 'db-permissions-org';
-    const apikey = 'db-permissions-key';
+    const apiKey = 'db-permissions-key';
     useDB(t, async () => ({ object: [{
-        key: apikey, organizationId,
+        type: 'apiKey', status: 'active', apiKey, organizationId,
         authorize: { db: { object: { read: { $keys: { private: false } } } } }
     }] }));
-    const request = { execute: 'db.object.read', organizationId, apikey,
+    const request = { execute: 'db.object.read', organizationId, apiKey,
         object: [{ uuid: 'record', private: 'secret' }] };
     const result = await check(request);
     assert.equal(result.authorized.execute, 'db.object.read');

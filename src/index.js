@@ -33,16 +33,16 @@ async function readRecords(request) {
 
 async function readKeys(data, userId) {
     const { organizationId, host } = data;
-    const query = [{ default: true, type: "key", status: "active" }];
-    const apiKeyHash = data.apikey
-        ? createHash("sha256").update(data.apikey).digest("hex")
+    const query = [{ default: true, type: "apiKey", status: "active" }];
+    const apiKeyHash = data.apiKey
+        ? createHash("sha256").update(data.apiKey).digest("hex")
         : null;
 
     // An explicit API key is its own principal, even when the socket also has
     // a signed-in user session.
-    if (data.apikey) {
-        query.push({ key: data.apikey, type: "key", status: "active" });
-        query.push({ api_key_hash: apiKeyHash, type: "key", status: "active" });
+    if (data.apiKey) {
+        query.push({ apiKey: data.apiKey, type: "apiKey", status: "active" });
+        query.push({ apiKeyHash, type: "apiKey", status: "active" });
     } else if (userId) {
         query.push({ uuid: userId, type: "user", status: "active" });
     }
@@ -59,17 +59,17 @@ async function readKeys(data, userId) {
     });
 
     const defaults = keys.filter(key =>
-        key?.default === true && key.type === "key" && key.status === "active"
+        key?.default === true && key.type === "apiKey" && key.status === "active"
     );
     if (defaults.length > 1) throw new Error("Multiple default authorization keys");
 
     const ordered = [];
     if (defaults.length) ordered.push(defaults[0]);
 
-    if (data.apikey) {
+    if (data.apiKey) {
         const apiKey = keys.find(key =>
-            key?.type === "key" && key.status === "active" &&
-            (key.key === data.apikey || key.api_key_hash === apiKeyHash)
+            key?.type === "apiKey" && key.status === "active" &&
+            (key.apiKey === data.apiKey || key.apiKeyHash === apiKeyHash)
         );
         if (apiKey) ordered.push(apiKey);
     } else if (userId) {
