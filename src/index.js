@@ -44,7 +44,7 @@ async function readKeys(data, userId) {
         query.push({ apiKey: data.apiKey, type: "apiKey", status: "active" });
         query.push({ apiKeyHash, type: "apiKey", status: "active" });
     } else if (userId) {
-        query.push({ uuid: userId, type: "user", status: "active" });
+        query.push({ userId, type: "user", status: "active" });
     }
 
     const request = {
@@ -74,7 +74,7 @@ async function readKeys(data, userId) {
         if (apiKey) ordered.push(apiKey);
     } else if (userId) {
         const user = keys.find(key =>
-            key?.uuid === userId && key.type === "user" && key.status === "active"
+            String(key?.userId) === String(userId) && key.type === "user" && key.status === "active"
         );
         if (user) {
             ordered.push(user);

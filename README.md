@@ -93,7 +93,7 @@ Key and role records store Evaluate ASTs in `authorize`:
 }
 ```
 
-For user authorization, `userId` on the trusted payload selects the user record by UUID. Its `roles` array supplies the role evaluation order. An explicit API key selects a standalone key record.
+For user authorization, trusted `userId` selects the user key with `{ type: "user", userId }`; the key record's `uuid` is independent. Its `roles` array supplies role record UUIDs in evaluation order. An explicit API key selects a standalone API key record. Authenticate establishes trusted identity first; a valid credential does not itself grant authorization.
 
 ---
 
@@ -106,7 +106,7 @@ The trusted entry point puts the authenticated user ID on the payload before cal
 | `organizationId` | Required CoCreateDB organization scope for reading keys and roles. |
 | `host` | Host scope for the database read. |
 | `execute` | Operation interpreted by the stored AST. |
-| `userId` | Trusted authenticated user UUID, when the request uses a user session. |
+| `userId` | Trusted user identity ID established by Authenticate, when the request uses a user session. |
 | `apiKey` | Explicit standalone API key, when the request uses a key credential. |
 | Other fields | The rest of the operation payload, available to Evaluate and its AST. |
 

@@ -38,7 +38,7 @@ test('user ID rules use the trusted check argument without data.socket', async t
 test('nested $userId filters use the trusted check argument without changing data.userId', async t => {
     useDB(t, async request => ({
         object: [{
-            type: 'user', status: 'active', uuid: 'trusted-filter-user',
+            type: 'user', status: 'active', uuid: 'independent-user-key', userId: 'trusted-filter-user',
             organizationId: 'org',
             authorize: {
                 'db.object.read': {
