@@ -109,8 +109,8 @@ async function readKeys(data, userId) {
 }
 
 /**
- * Loads the applicable key records and passes their ASTs to Evaluate in order.
- * Returns the same payload after every applicable AST has run.
+ * Loads applicable records and evaluates their ASTs in order. Boolean results
+ * grant additively; Evaluate may also mutate the shared payload.
  */
 export async function request(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -121,12 +121,14 @@ export async function request(data) {
     if (typeof server?.evaluate !== "function") throw new Error("Authorization requires Evaluate initialization");
 
     const keys = await readKeys(data, data.userId);
+    let authorized = false;
     for (const key of keys) {
         if (key.authorize === undefined) continue;
-        await server.evaluate({ executeAST: key.authorize, payload: data });
+        const result = await server.evaluate({ executeAST: key.authorize, payload: data });
+        if (result === true) authorized = true;
     }
 
-    return data;
+    return authorized;
 }
 
 export default { init, request };

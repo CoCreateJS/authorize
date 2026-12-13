@@ -1,6 +1,6 @@
 # @cocreate/authorize
 
-CoCreate Authorize reads the applicable key records from CoCreateDB and passes their Evaluate ASTs to Evaluate in a defined order. Evaluate mutates and returns the payload; the entry point decides what to do with the final authorization result.
+CoCreate Authorize reads applicable key records from CoCreateDB and evaluates their rules in order. Rules may mutate the shared payload, while `authorize.request(payload)` returns a simple `true` or `false` decision.
 
 ---
 
@@ -20,9 +20,9 @@ CoCreate Authorize reads the applicable key records from CoCreateDB and passes t
 ## Features
 
 * **Ordered key lookup:** Reads the default key first, then the user or standalone API key, then assigned user roles in the order stored on the user record.
-* **Evaluate delegation:** Passes every present `authorize` AST to Evaluate sequentially with the same payload. It completes the full pass even when an earlier AST sets `authorize` to `true`.
+* **Evaluate delegation:** Passes every present `authorize` AST to Evaluate sequentially with the same payload. Boolean `true` results grant access; the full pass still runs so later ASTs can mutate the payload.
 * **Fresh permissions:** Reads current key and role records from `server.db` on each check.
-* **Payload mutation:** Returns the same payload after Evaluate has applied each AST. This module does not merge policies, decide the final authorization value, or add separate sanitization behavior.
+* **Payload mutation:** Evaluate can sanitize or update the shared payload while returning a boolean decision. Authorize returns the decision separately and does not require an `authorize` field on the payload.
 
 ---
 
@@ -52,7 +52,7 @@ npm install @cocreate/authorize
 
 ### Programmatic Authorization Request
 
-Pass the complete trusted request payload to `request()`. It reads the default key, the principal, and assigned roles, then evaluates each `authorize` AST in order against the same mutable payload. The consumers decide what to do with the final payload:
+Pass the complete trusted request payload to `request()`. It reads the default key, the principal, and assigned roles, then evaluates each `authorize` AST against the same payload. Check the returned boolean, then use the original payload, including any changes made by Evaluate:
 
 ```javascript
 import authorize from '@cocreate/authorize';
@@ -68,9 +68,9 @@ const requestPayload = {
   filter: { query: {}, limit: 10 }
 };
 
-const authorizedPayload = await server.authorize.request(requestPayload);
-if (authorizedPayload.authorize !== true) return;
-await server.db.execute(authorizedPayload);
+const authorized = await server.authorize.request(requestPayload);
+if (!authorized) return;
+await server.db.execute(requestPayload);
 ```
 
 ## How it Works
@@ -79,7 +79,7 @@ await server.db.execute(authorizedPayload);
 2. It reads the standalone API key, or the user record selected by `payload.userId`.
 3. For a user, it reads roles and orders them by the UUIDs in `user.roles`.
 4. It awaits Evaluate once for each record with an `authorize` AST, in this order: default, principal, then user roles.
-5. Every AST receives the same mutable payload. Evaluate applies the AST's authorization and sanitization behavior. Authorize does not merge rules, stop on `authorize: true`, or post-process Evaluate's result; it returns the payload after the full ordered pass.
+5. Every AST receives the same mutable payload. Evaluate applies sanitization changes directly to it and returns its result. Authorize evaluates every applicable record in order and returns `true` if any AST returns boolean `true`; non-boolean results do not grant access.
 
 Key and role records store Evaluate ASTs in `authorize`:
 
@@ -87,9 +87,7 @@ Key and role records store Evaluate ASTs in `authorize`:
 {
   "type": "apiKey",
   "apiKey": "standalone-api-key",
-  "authorize": {
-    "$payload.authorize": true
-  }
+  "authorize": true
 }
 ```
 
@@ -114,7 +112,23 @@ The trusted entry point puts the authenticated user ID on the payload before cal
 
 ## Evaluate ASTs
 
-Authorization and any field or query mutations belong in each key or role's `authorize` AST. Authorize sends the AST to Evaluate with the shared payload and returns the payload after all records have been evaluated. It does not perform a second sanitization pass.
+Rules return booleans directly. A condition can use a literal `true` or `$return: true`:
+
+```json
+{
+  "$if": {
+    "$payload.execute": {
+      "$eq": {
+        "checkSession": { "$return": true },
+        "signIn": true,
+        "$else": false
+      }
+    }
+  }
+}
+```
+
+`Evaluate` can also change fields on the shared payload while it runs. Those changes stay on the original request; no `payload.authorize` flag is needed.
 
 ---
 

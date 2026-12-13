@@ -7,15 +7,15 @@ test('user authorization resolves the identity by userId, not the key record uui
     const server = {
         db: { async execute(request) {
             requests.push(request);
-            return { object: [{ uuid: 'independent-key-record', type: 'user', status: 'active', userId: 'user-1', authorize: { allow: true } }] };
+            return { object: [{ uuid: 'independent-key-record', type: 'user', status: 'active', userId: 'user-1', authorize: true }] };
         } },
-        async evaluate({ payload }) { payload.authorize = true; }
+        async evaluate() { return true; }
     };
     const service = authorize.init(server);
     const payload = { organizationId: 'org-1', host: 'app.example.test', userId: 'user-1', execute: 'db.object.read' };
-    await service.request(payload);
+    assert.equal(await service.request(payload), true);
 
     const userCondition = requests[0].filter.query.$or.find(condition => condition.type === 'user');
     assert.deepEqual(userCondition, { userId: 'user-1', type: 'user', status: 'active' });
-    assert.equal(payload.authorize, true);
+    assert.equal(Object.hasOwn(payload, 'authorize'), false);
 });
